@@ -18,14 +18,15 @@ comando. ADRs em `docs/adr/`.
   sozinho abre uma janela em branco: em depuração ele espera o `vite` no ar.
 - Teste funcional do app (fora do CI):
   `python3 -I -B app/teste_funcional.py target/debug/md-novel-app [captura.png]`.
-  São dezesseis passadas: salvar sozinho (com a lateral, a contagem e o realce),
+  São dezessete passadas: salvar sozinho (com a lateral, a contagem e o realce),
   fechar a janela, exportar, tema escuro, modo foco, a escolha de tema
   guardada, criar o estilo.yaml pelo botão, o conforto (zoom, lateral,
   máquina de escrever), a escrita (aspas, travessão, busca), a sessão
   (reabrir onde parou, meta do dia), o capítulo novo, o corretor
   ortográfico, que precisa do `hunspell-pt-br` instalado, o painel de
   estilo, os parágrafos como no Word, os vários livros (trocar, renomear,
-  criar) e a busca no livro inteiro. `--passada=N` roda uma só. Ele abre o app num
+  criar), a busca no livro inteiro e a rolagem pelo botão do meio, que
+  aperta o botão de verdade pelo `xdotool`. `--passada=N` roda uma só. Ele abre o app num
   display virtual invisível (`xvfb-run`), com a pasta de dados do app num
   temporário. Com o png ele grava também `-escuro` e `-foco`: é assim que se
   olha o visual. Rode antes de dizer que uma mudança na interface funciona.
@@ -116,6 +117,10 @@ comando. ADRs em `docs/adr/`.
   composição de um acento. A tela cheia é comando do Rust, não capacidade
   nova. O zoom é só do texto: toda medida do texto, no CSS gerado e no
   `app.css`, é multiplicada por `--md-novel-zoom`; medida nova entra com ela.
+- O botão do meio do mouse é da rolagem automática (`rolagem.ts`) e nunca
+  cola: o aperto, o soltar e o clique dele são engolidos na captura da
+  janela, em qualquer lugar dela, e é isso que impede o WebKitGTK de colar a
+  seleção primária. Colar é só Ctrl+V.
 - O app só troca o que o autor acabou de digitar (aspas, travessão), nunca
   texto colado nem o que já está no capítulo, e nunca onde o Markdown
   precisa do sinal reto (linha `:::`, código, link, tabela). O que já
