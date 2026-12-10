@@ -4,8 +4,8 @@ chegou ao disco e o que o navegador aplicou.
 
 Uso: python3 -I teste_funcional.py [--na-tela] [--passada=N] <binário md-novel-app> [png da janela]
 
-`--passada=N` roda só a passada N (de 1 a 16), para conferir uma mudança sem
-esperar as outras; dizer que a interface funciona pede as dezesseis.
+`--passada=N` roda só a passada N (de 1 a 17), para conferir uma mudança sem
+esperar as outras; dizer que a interface funciona pede as dezessete.
 
 Por padrão o app abre num display virtual invisível (`xvfb-run`), para não
 pôr janela na tela de quem está trabalhando. `--na-tela` abre na sessão
@@ -14,7 +14,7 @@ passadas 4, 5, 12, 15 e 16 gravam ao lado dele `<nome>-escuro.png`,
 `<nome>-foco.png`, `<nome>-corretor.png`, `<nome>-livros.png` (o menu dos
 livros aberto) e `<nome>-busca.png` (os achados da busca no livro).
 
-Dezesseis passadas:
+Dezessete passadas:
 1. salvamento automático: digita e espera o app salvar sozinho; confere
    também a lateral, a contagem de palavras ao vivo, o tema claro e o realce
    do Markdown;
@@ -60,6 +60,11 @@ Dezesseis passadas:
     lista de capítulos pelo campo de busca; o termo sem acento e em maiúsculas acha as ocorrências de todos
     os capítulos, contadas aqui por outra conta; clicar num achado de outro
     capítulo o abre com o trecho selecionado; Esc devolve os capítulos.
+17. rolagem automática: o botão do meio de verdade (`xdotool`) não cola
+    (o WebKitGTK não chega a disparar o `paste`); clicado e solto, o texto
+    rola para onde o ponteiro vai até o clique seguinte, que não mexe no
+    cursor; segurado e arrastado, rola até soltar. Só no display virtual, e
+    precisa do `xdotool`.
 
 O app roda com a pasta de dados dele num temporário: o teste não lê nem
 muda a escolha de tema de quem usa o programa nesta máquina. Por isso as
@@ -198,6 +203,7 @@ class App:
         livros: bool = False,
         onde_criar_livro: pathlib.Path | None = None,
         busca: bool = False,
+        rolagem: bool = False,
     ):
         # A pasta de dados do app (onde o WebKit guarda a escolha de tema e o
         # cache) vai para um temporário: a de quem usa o programa não é tocada.
@@ -241,6 +247,8 @@ class App:
             ambiente["MD_NOVEL_TESTE_LIVROS"] = "1"
         if busca:
             ambiente["MD_NOVEL_TESTE_BUSCA"] = "1"
+        if rolagem:
+            ambiente["MD_NOVEL_TESTE_ROLAGEM"] = "1"
         ambiente.pop("MD_NOVEL_TESTE_ONDE_CRIAR_LIVRO", None)
         if onde_criar_livro is not None:
             ambiente["MD_NOVEL_TESTE_ONDE_CRIAR_LIVRO"] = str(onde_criar_livro)
@@ -1052,6 +1060,87 @@ def passada_da_busca(binario: str, captura: str | None, falhas: list[str]) -> No
             falhas.append(f"passada 16: arquivos na pasta do livro: {sobras}")
 
 
+# Quanto o ponteiro se afasta da âncora: com a velocidade de `rolagem.ts`,
+# uns 1.200 px por segundo.
+AFASTAMENTO_PX = 150
+
+
+def xdotool(*argumentos: str) -> str:
+    return subprocess.run(["xdotool", *argumentos], capture_output=True, text=True, check=True, timeout=30).stdout
+
+
+def passada_da_rolagem(binario: str, falhas: list[str]) -> None:
+    print("passada 17: o botão do meio rola o texto e não cola")
+    # O ponteiro é da tela inteira: na tela de verdade o teste mexeria no
+    # mouse de quem está trabalhando.
+    if not FORA_DA_TELA or shutil.which("xdotool") is None:
+        falhas.append("passada 17: precisa do display virtual e do xdotool para apertar o botão do meio de verdade")
+        return
+    with tempfile.TemporaryDirectory(prefix="md-novel-teste-") as temporaria:
+        pasta = pathlib.Path(temporaria)
+        original = montar_livro(pasta)
+        app = App(binario, pasta, rolagem=True)
+        try:
+            pronta = app.esperar_linha("rolagem pronta:")
+            onde = re.search(r"x=(\d+) y=(\d+)", pronta or "")
+            if onde is None:
+                falhas.append(f"passada 17: a interface não disse onde clicar: {pronta!r}")
+                return
+            x, y = onde[1], onde[2]
+            abaixo, acima = str(int(y) + AFASTAMENTO_PX), str(int(y) - AFASTAMENTO_PX)
+            try:
+                janela = xdotool("search", "--sync", "--onlyvisible", "--pid", str(app.processo.pid)).split()[0]
+                # Sem gerenciador de janelas ninguém dá o foco à janela; o
+                # autor clica numa janela com foco.
+                xdotool("windowfocus", "--sync", janela)
+                # 1: clique do meio e solta; o ponteiro desce; um clique comum para.
+                xdotool("mousemove", "--window", janela, x, y, "click", "2", "sleep", "0.2",
+                        "mousemove", "--window", janela, x, abaixo, "sleep", "1", "click", "1")
+                if app.esperar_linha("rolagem 1:") is None:
+                    falhas.append("passada 17: a interface não mediu a primeira rolagem")
+                    return
+                # 2: segura o botão do meio, arrasta para cima e solta.
+                xdotool("mousemove", "--window", janela, x, y, "mousedown", "2", "sleep", "0.2",
+                        "mousemove", "--window", janela, x, acima, "sleep", "0.8", "mouseup", "2")
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, IndexError) as erro:
+                falhas.append(f"passada 17: o xdotool não conseguiu apertar o botão: {erro}")
+                return
+            if app.esperar_linha("rolagem 2:") is None:
+                falhas.append("passada 17: a interface não mediu a segunda rolagem")
+                return
+            if app.esperar_linha("foco:") is None:
+                falhas.append("passada 17: a interface não chegou ao fim do roteiro")
+                return
+            if not app.linha_com("salvo:") and app.esperar_linha("salvo:") is None:
+                falhas.append("passada 17: o app não chegou a salvar")
+        finally:
+            app.encerrar()
+        esperados = {
+            "rolagem 1:": ("abaixo", lambda rolou: rolou > 300),
+            "rolagem 2:": ("acima", lambda rolou: rolou < -200),
+        }
+        for prefixo, (seta, rolou_bem) in esperados.items():
+            linha = app.linha_com(prefixo)
+            medida = re.search(
+                r"rolou=(-?\d+) seta=(\S+) marca=(.+?) ativa=(\S+) colagens=(\d+) texto=(\S+) cursor=(\d+)", linha
+            )
+            if medida is None:
+                falhas.append(f"passada 17: {prefixo} {linha!r}")
+                continue
+            rolou, vista, marca, ativa, colagens, texto, cursor = medida.groups()
+            if not rolou_bem(int(rolou)) or vista != seta:
+                falhas.append(f"passada 17: {prefixo} o texto não rolou para {seta}: {linha!r}")
+            if marca != "à vista":
+                falhas.append(f"passada 17: {prefixo} a âncora não apareceu onde o botão do meio foi apertado: {linha!r}")
+            if ativa != "não":
+                falhas.append(f"passada 17: {prefixo} a rolagem não parou: {linha!r}")
+            if colagens != "0" or texto != "igual":
+                falhas.append(f"passada 17: {prefixo} o botão do meio colou: {linha!r}")
+            if cursor != "0":
+                falhas.append(f"passada 17: {prefixo} o clique que parou a rolagem mexeu no cursor: {linha!r}")
+        conferir_disco(pasta, original, falhas, "passada 17")
+
+
 def reexecutar_fora_da_tela(argumentos: list[str]) -> int:
     """Roda este mesmo teste dentro de um display virtual. O WebKitGTK usa o
     X11 dele, com desenho por software, e nada aparece na tela."""
@@ -1081,11 +1170,11 @@ def principal() -> int:
     argumentos = [argumento for argumento in sys.argv[1:] if not argumento.startswith("--")]
     so_a_passada = None
     for opcao in opcoes:
-        escolhida = re.fullmatch(r"--passada=([1-9]|1[0-6])", opcao)
+        escolhida = re.fullmatch(r"--passada=([1-9]|1[0-7])", opcao)
         if escolhida is not None:
             so_a_passada = int(escolhida[1])
         elif opcao != "--na-tela":
-            print(f"opção desconhecida: {opcao!r}; as opções são --na-tela e --passada=N, com N de 1 a 16")
+            print(f"opção desconhecida: {opcao!r}; as opções são --na-tela e --passada=N, com N de 1 a 17")
             return 2
     na_tela = "--na-tela" in sys.argv[1:]
     if not argumentos:
@@ -1116,6 +1205,7 @@ def principal() -> int:
         lambda: passada_dos_paragrafos(binario, falhas),
         lambda: passada_dos_livros(binario, captura, falhas),
         lambda: passada_da_busca(binario, captura, falhas),
+        lambda: passada_da_rolagem(binario, falhas),
     ]
     for numero, passada in enumerate(passadas, start=1):
         if so_a_passada is None or so_a_passada == numero:

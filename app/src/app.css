@@ -398,3 +398,25 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 }
 #sair-do-foco:hover, #sair-do-foco:focus-visible { opacity: 1; }
 #sair-do-foco[hidden] { display: none; }
+
+/* ---- Rolagem automática (botão do meio, `rolagem.ts`) ---- */
+
+/* A âncora fica onde o botão foi apertado; o texto rola para o lado em que o
+   ponteiro se afasta dela. É da moldura: não muda com o zoom do texto. */
+#ancora-da-rolagem {
+  position: fixed; z-index: 20; width: 26px; height: 26px; transform: translate(-50%, -50%);
+  border: 1.5px solid var(--tinta-fraca); border-radius: 50%; background: var(--papel);
+  box-shadow: var(--sombra); pointer-events: none;
+}
+#ancora-da-rolagem::before, #ancora-da-rolagem::after {
+  content: ""; position: absolute; left: 50%; transform: translateX(-50%);
+  border-inline: 4px solid transparent;
+}
+#ancora-da-rolagem::before { top: 4px; border-bottom: 5px solid var(--tinta-fraca); }
+#ancora-da-rolagem::after { bottom: 4px; border-top: 5px solid var(--tinta-fraca); }
+#ancora-da-rolagem[hidden] { display: none; }
+/* Enquanto rola, o ponteiro é a seta da rolagem em toda a janela, por cima
+   do cursor de texto e da mãozinha dos botões. */
+:root[data-rolagem], :root[data-rolagem] * { cursor: ns-resize !important; }
+:root[data-rolagem="acima"], :root[data-rolagem="acima"] * { cursor: n-resize !important; }
+:root[data-rolagem="abaixo"], :root[data-rolagem="abaixo"] * { cursor: s-resize !important; }

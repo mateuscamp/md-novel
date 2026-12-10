@@ -43,6 +43,17 @@ import { diaDe, escreverHoje, lerHoje, lerMeta, META_MAXIMA, rotuloDeHoje } from
 import { chavesParaMudar } from "./livros.ts";
 import { escreverOnde, lerOnde } from "./onde.ts";
 import {
+  BOTAO_DO_MEIO,
+  depoisDe,
+  type EventoDaRolagem,
+  PARADA,
+  passoDaRolagem,
+  type Rolagem,
+  rolaNaVertical,
+  setaDaRolagem,
+  velocidadeDaRolagem,
+} from "./rolagem.ts";
+import {
   type CapituloNaLista,
   comTextoAoVivo,
   nomeDeExibicao,
@@ -1434,6 +1445,7 @@ async function diagnosticar(): Promise<void> {
     if (roteiro.paragrafos) await roteiroDosParagrafos();
     if (roteiro.livros) await roteiroDosLivros();
     if (roteiro.busca) await roteiroDaBusca();
+    if (roteiro.rolagem) await roteiroDaRolagem();
     if (roteiro.conforto) await roteiroDoConforto();
     if (roteiro.exportar) await exportar();
     if (roteiro.fechar) {
@@ -1706,6 +1718,56 @@ async function roteiroDaBusca(): Promise<void> {
   await ate(() => listaDeAchados.querySelector("button") !== null);
 }
 
+/** A rolagem automática. O botão do meio é o de verdade, apertado pelo
+ *  teste (`xdotool`), porque só um clique de verdade faz o WebKitGTK colar
+ *  a seleção primária: aqui a tela se arruma, diz onde clicar e mede o que
+ *  mudou em cada uma das duas vezes. A colagem é contada pelo evento `paste`,
+ *  que o WebKitGTK dispara ao soltar o botão do meio e é por onde o
+ *  CodeMirror cola: no display virtual ele chega vazio, porque lá o WebKit
+ *  não lê a seleção primária, mas chega. */
+async function roteiroDaRolagem(): Promise<void> {
+  const espera = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+  const ate = async (condicao: () => boolean) => {
+    for (let vez = 0; vez < 200 && !condicao(); vez += 1) await espera(50);
+  };
+  const area = editor.view.scrollDOM;
+  const raiz = document.documentElement;
+  const ativa = () => raiz.dataset.rolagem !== undefined;
+  // Pelo editor, não pelo `scrollTop`: o CodeMirror ainda ia levar a tela à
+  // frase que o roteiro digitou no fim, e desfaria a rolagem feita por fora.
+  editor.irPara(0);
+  await ate(() => area.scrollTop === 0);
+  const texto = editor.texto();
+  const caixa = area.getBoundingClientRect();
+  registrar(`rolagem pronta: x=${Math.round(caixa.left + caixa.width / 2)} y=${Math.round(caixa.top + caixa.height / 3)}`);
+  let colagens = 0;
+  const contarColagem = () => {
+    colagens += 1;
+  };
+  const medir = async (vez: number, rolando: (antes: number) => boolean) => {
+    colagens = 0;
+    const antes = area.scrollTop;
+    await ate(() => rolando(antes));
+    const seta = raiz.dataset.rolagem ?? "nenhuma";
+    const ancora = document.getElementById("ancora-da-rolagem");
+    const marca = ancora !== null && !ancora.hidden && getComputedStyle(ancora).display !== "none" ? "à vista" : "nenhuma";
+    await ate(() => !ativa());
+    registrar(
+      `rolagem ${vez}: rolou=${Math.round(area.scrollTop - antes)} seta=${seta} marca=${marca} ativa=${ativa() ? "sim" : "não"} colagens=${colagens} texto=${editor.texto() === texto ? "igual" : "mudou"} cursor=${editor.posicao()}`,
+    );
+  };
+  // Na captura, antes do CodeMirror: conta até a colagem que ele trataria.
+  window.addEventListener("paste", contarColagem, true);
+  try {
+    // 1: clique do meio e solta, o ponteiro desce, um clique comum para.
+    await medir(1, (antes) => area.scrollTop > antes + 200);
+    // 2: segura o botão do meio, arrasta para cima e solta.
+    await medir(2, (antes) => area.scrollTop < antes - 200);
+  } finally {
+    window.removeEventListener("paste", contarColagem, true);
+  }
+}
+
 /** Renomeia o capítulo e o livro, troca de livro, tira um da lista e cria
  *  um livro novo, pelos mesmos cliques e teclas do autor. */
 async function roteiroDosLivros(): Promise<void> {
@@ -1909,6 +1971,7 @@ interface RoteiroDeTeste {
   paragrafos: boolean;
   livros: boolean;
   busca: boolean;
+  rolagem: boolean;
 }
 
 let roteiroJaRodou = false;
@@ -2178,6 +2241,116 @@ window.addEventListener(
   },
   { passive: false, capture: true },
 );
+
+// ---- Rolagem automática: o botão do meio rola, nunca cola (`rolagem.ts`) ----
+
+const ancoraDaRolagem = elemento("ancora-da-rolagem");
+let rolagem: Rolagem = PARADA;
+let areaDaRolagem: HTMLElement | null = null;
+let quadroDaRolagem: number | null = null;
+let ultimoQuadroDaRolagem = 0;
+let restoDaRolagem = 0;
+let rolagemLigadaEm = 0;
+
+/** A primeira área que rola, de onde o botão foi apertado para fora: a
+ *  folha, a lista de capítulos, o painel de estilo. */
+function areaQueRola(alvo: EventTarget | null): HTMLElement | null {
+  for (let no = alvo instanceof Element ? alvo : null; no !== null; no = no.parentElement) {
+    if (no instanceof HTMLElement && rolaNaVertical(getComputedStyle(no).overflowY, no.scrollHeight, no.clientHeight)) {
+      return no;
+    }
+  }
+  return null;
+}
+
+function rolarUmQuadro(agora: number): void {
+  quadroDaRolagem = null;
+  if (!rolagem.ativa || areaDaRolagem === null) return;
+  const { passo, resto } = passoDaRolagem(
+    velocidadeDaRolagem(rolagem.ponteiroY - rolagem.ancoraY),
+    agora - ultimoQuadroDaRolagem,
+    restoDaRolagem,
+  );
+  ultimoQuadroDaRolagem = agora;
+  restoDaRolagem = resto;
+  if (passo !== 0) areaDaRolagem.scrollTop += passo;
+  quadroDaRolagem = requestAnimationFrame(rolarUmQuadro);
+}
+
+function mudarRolagem(evento: Event, acontecido: EventoDaRolagem, area: HTMLElement | null = null): void {
+  const estavaAtiva = rolagem.ativa;
+  const depois = depoisDe(rolagem, acontecido);
+  rolagem = depois.estado;
+  if (depois.engolir) {
+    // No Linux, engolir o aperto e o soltar do botão do meio é o que impede o
+    // WebKitGTK de colar a seleção primária. Imediata: o Esc que desliga a
+    // rolagem não chega ao modo foco, que escuta a mesma janela logo abaixo.
+    evento.preventDefault();
+    evento.stopImmediatePropagation();
+  }
+  const raiz = document.documentElement;
+  if (!rolagem.ativa) {
+    if (!estavaAtiva) return;
+    if (quadroDaRolagem !== null) cancelAnimationFrame(quadroDaRolagem);
+    quadroDaRolagem = null;
+    areaDaRolagem = null;
+    ancoraDaRolagem.hidden = true;
+    delete raiz.dataset.rolagem;
+    return;
+  }
+  if (!estavaAtiva && evento instanceof MouseEvent) {
+    areaDaRolagem = area;
+    restoDaRolagem = 0;
+    ultimoQuadroDaRolagem = performance.now();
+    rolagemLigadaEm = ultimoQuadroDaRolagem;
+    ancoraDaRolagem.style.left = `${evento.clientX}px`;
+    ancoraDaRolagem.style.top = `${evento.clientY}px`;
+    ancoraDaRolagem.hidden = false;
+    quadroDaRolagem = requestAnimationFrame(rolarUmQuadro);
+  }
+  raiz.dataset.rolagem = setaDaRolagem(rolagem.ponteiroY - rolagem.ancoraY);
+}
+
+// Na fase de captura da janela: o mouse chega aqui antes do editor, e o
+// clique engolido não põe o cursor no texto nem aperta botão.
+window.addEventListener(
+  "mousedown",
+  (evento) => {
+    const area = evento.button === BOTAO_DO_MEIO && !rolagem.ativa ? areaQueRola(evento.target) : null;
+    mudarRolagem(evento, { tipo: "apertar", botao: evento.button, y: evento.clientY, podeRolar: area !== null }, area);
+  },
+  true,
+);
+window.addEventListener(
+  "mousemove",
+  (evento) => {
+    if (rolagem.ativa) mudarRolagem(evento, { tipo: "mover", y: evento.clientY });
+  },
+  true,
+);
+window.addEventListener("mouseup", (evento) => mudarRolagem(evento, { tipo: "soltar", botao: evento.button }), true);
+// No Linux o menu do botão direito abre no aperto, antes de soltar: se esse
+// aperto desligou a rolagem, o menu também é dela.
+for (const tipo of ["click", "auxclick", "contextmenu"] as const) {
+  window.addEventListener(tipo, (evento) => mudarRolagem(evento, { tipo: "clicar", botao: evento.button }), true);
+}
+// Antes do modo foco e dos atalhos, registrados abaixo: o Esc é da rolagem.
+// Com a rolagem desligada também passa por aqui, para encerrar o clique pendente.
+window.addEventListener(
+  "keydown",
+  (evento) => mudarRolagem(evento, { tipo: "tecla", tecla: evento.key, compondo: evento.isComposing }),
+  true,
+);
+window.addEventListener(
+  "wheel",
+  (evento) => {
+    if (rolagem.ativa) mudarRolagem(evento, { tipo: "roda", aposLigarMs: performance.now() - rolagemLigadaEm });
+  },
+  { capture: true, passive: true },
+);
+window.addEventListener("blur", (evento) => {
+  if (rolagem.ativa) mudarRolagem(evento, { tipo: "parar" });
+});
 
 elemento("foco").addEventListener("click", () => definirFoco(true));
 botaoSairDoFoco.addEventListener("click", () => definirFoco(false));

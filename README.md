@@ -113,6 +113,11 @@ O que ele faz hoje:
   linhas, ou F10, liga a máquina de
   escrever: a linha em que você escreve fica no meio da tela. F11 é tela
   cheia. Zoom, lateral e máquina de escrever ficam guardados.
+- O botão do meio do mouse rola o texto, como no Windows: clique e solte, e
+  o texto desce ou sobe conforme você afasta o ponteiro do ponto clicado,
+  mais depressa quanto mais longe; o próximo clique, ou Esc, para. Segurando
+  o botão e arrastando, rola até soltar. Ele não cola a seleção, como fazem
+  os programas do Linux: para colar, Ctrl+V.
 - Corretor ortográfico em português: palavra errada ganha o sublinhado
   vermelho. No Linux precisa do dicionário do hunspell (`hunspell-pt-br`, que
   no Arch está no AUR); sem ele o programa avisa. No Mac usa o do sistema.

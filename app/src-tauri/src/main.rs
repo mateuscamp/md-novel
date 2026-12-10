@@ -496,6 +496,8 @@ struct RoteiroDeTeste {
     livros: bool,
     /// Buscar no livro inteiro e abrir um achado de outro capítulo.
     busca: bool,
+    /// Dizer onde o teste aperta o botão do meio e medir o que rolou.
+    rolagem: bool,
 }
 
 /// O roteiro vem de variáveis de ambiente e só existe em build de depuração.
@@ -524,6 +526,7 @@ fn roteiro_de_teste() -> Option<RoteiroDeTeste> {
         paragrafos: std::env::var_os("MD_NOVEL_TESTE_PARAGRAFOS").is_some(),
         livros: std::env::var_os("MD_NOVEL_TESTE_LIVROS").is_some(),
         busca: std::env::var_os("MD_NOVEL_TESTE_BUSCA").is_some(),
+        rolagem: std::env::var_os("MD_NOVEL_TESTE_ROLAGEM").is_some(),
     })
 }
 

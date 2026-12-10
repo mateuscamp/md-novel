@@ -634,6 +634,52 @@ resolve a nota do Pandoc fora do PATH da segunda fatia.
   Ambos ajustam apenas `--md-novel-zoom` (de 10% em 10%), com `preventDefault`
   para não escalar a janela inteira e sem duplicar quando os dois disparam.
 
+## O botão do meio rola, não cola (2026-12-10)
+
+O autor pediu que o clique do meio do mouse não colasse e passasse a "mover
+o cursor e assim mover o texto": a rolagem automática do Windows e do
+Firefox. No Linux, o WebKitGTK cola a seleção primária (o último trecho
+selecionado em qualquer programa) onde o botão do meio é apertado: no
+manuscrito, um clique sem querer põe texto de fora no meio do capítulo.
+
+- **Clicar e soltar o botão do meio deixa uma âncora na tela.** O texto
+  rola para o lado em que o ponteiro se afasta dela, mais depressa quanto
+  mais longe: perto dá para ler rolando, e num raio de 12 px não rola. O
+  próximo clique, Esc ou outra tecla (Shift, Ctrl, Alt e Super sozinhos
+  não), a roda do mouse ou sair da janela desligam. O clique que desliga é
+  engolido inteiro: não põe o cursor no texto nem aperta botão. **Segurar o
+  botão do meio e arrastar** rola até soltar.
+- **A roda não desliga enquanto o botão do meio está apertado, nem nos
+  primeiros 300 ms:** o botão do meio é a própria roda, e apertá-la costuma
+  soltar um passo de rolagem sem querer.
+- **O Esc e a roda desligam sem Ctrl**, ao contrário dos atalhos da janela
+  (`conforto.ts`). Eles não fazem nada por conta própria: só encerram uma
+  rolagem que o autor acabou de ligar com o botão do meio, como o Esc do
+  modo foco encerra o foco. Desligada a rolagem, os dois voltam a ser do
+  texto e do zoom.
+- **O botão do meio nunca cola**, nem onde não há o que rolar (um campo de
+  texto, a barra). A janela engole o aperto, o soltar e o clique dele na
+  fase de captura, antes do CodeMirror e do WebKit: é o que impede a
+  colagem, que o WebKitGTK só faz quando esses eventos seguem adiante.
+  Colar continua sendo Ctrl+V. Selecionar no md Novel continua pondo o
+  trecho na seleção primária dos outros programas.
+- **Rola a primeira área com barra de rolagem debaixo do ponteiro**: a
+  folha, a lista de capítulos, o painel de estilo.
+- **As regras são puras** (`app/src/rolagem.ts`, com teste): a velocidade
+  pela distância, o passo de cada quadro, quando liga, quando desliga e o
+  que é engolido. No meio da composição de um acento a tecla é de quem
+  compõe, e a rolagem continua. O `main.ts` só liga os eventos da janela e
+  move a área a cada quadro.
+- **Sem dependência e sem capacidade nova do Tauri.** O custo aceito: dentro
+  do md Novel, a colagem da seleção primária pelo botão do meio deixa de
+  existir.
+- **O teste na janela de verdade** (passada 17) aperta o botão do meio pelo
+  `xdotool`, no display virtual. Lá o WebKitGTK não lê a seleção primária
+  (nem a de um `xclip`, nem a do próprio editor) e a colagem chega vazia,
+  então a passada conta o evento `paste`, que ele dispara ao soltar o botão
+  do meio e é por onde o CodeMirror cola: antes da mudança, um por clique;
+  depois, nenhum.
+
 ## Governança
 
 | O que verifica | Mecanismo | Onde roda | Falha quando |
@@ -680,6 +726,8 @@ resolve a nota do Pandoc fora do PATH da segunda fatia.
 | Regras do conforto | `app/src/conforto.test.ts` | `make check` | o zoom sai da faixa ou anda fora do passo, uma tecla de zoom vale sem Ctrl, ou um atalho vale no meio de um acento |
 | O zoom é do texto | `toda_medida_do_css_e_multiplicada_pelo_zoom_do_editor`, em `crates/estilo/tests/compilador.rs` | `make check` | uma medida do CSS do livro sai sem `--md-novel-zoom` |
 | O conforto na janela de verdade | `app/teste_funcional.py`, passada 8 | à mão, fora do CI | o texto e a folha não aproximam 10%, a lateral ou a janela mudam de tamanho com o zoom, F9 não esconde a lateral, F10 não leva o cursor para o meio, ou as três escolhas não voltam ao abrir de novo |
+| Regras da rolagem automática | `app/src/rolagem.test.ts` | `make check` | o botão do meio deixa de ser engolido onde não há o que rolar, o clique que desliga chega ao texto, a mão que treme vira arrasto, o Esc vale no meio de um acento, a velocidade não para perto da âncora, não cresce com a distância ou passa do teto, ou um quadro atrasado dá salto |
+| A rolagem na janela de verdade | `app/teste_funcional.py`, passada 17, com o `xdotool` | à mão, fora do CI | o clique do meio dispara a colagem (`paste`), o texto não rola para o lado do ponteiro, a âncora não aparece, a rolagem não para no clique seguinte ou ao soltar o arrasto, ou o clique que a parou mexe no cursor |
 | A moldura na janela de verdade | `app/teste_funcional.py`, passadas 1, 4, 5 e 6 | à mão, fora do CI | contagem na tela diferente da conta do teste, título colado com tamanho de título, tema sem efeito ou esquecido ao reabrir, barras visíveis no modo foco ou aviso escondido nele |
 
 Regra derivada no `AGENTS.md`, quando aceito: o app (`src-tauri`) é
