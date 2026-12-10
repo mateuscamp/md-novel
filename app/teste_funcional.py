@@ -667,13 +667,49 @@ def passada_do_conforto(binario: str, falhas: list[str]) -> None:
             falhas.append(f"passada 8: o zoom guardado não foi aplicado ao abrir: {abertura!r}")
 
 
+def pontos_da_selecao(imagem: pathlib.Path) -> int:
+    """Quantos pontos da fotografia têm a cor da seleção no tema claro
+    (`--selecao: #e6d3b3`, RGB 230, 211, 179). O papel é (255, 253, 248) e a
+    mesa (236, 231, 221): só a faixa de seleção cai nessa faixa quente."""
+    saida = subprocess.run(
+        [
+            "magick",
+            str(imagem),
+            "-color-threshold",
+            "sRGB(224,205,173)-sRGB(236,217,185)",
+            "-format",
+            "%[fx:int(mean*w*h+0.5)]",
+            "info:",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return int(saida)
+
+
 def passada_da_escrita(binario: str, falhas: list[str]) -> None:
-    print("passada 9: aspas, travessão e busca")
-    with tempfile.TemporaryDirectory(prefix="md-novel-teste-") as temporaria:
+    print("passada 9: aspas, travessão, seleção por arraste e busca")
+    with tempfile.TemporaryDirectory(prefix="md-novel-teste-") as temporaria, tempfile.TemporaryDirectory(
+        prefix="md-novel-captura-"
+    ) as capturas:
         pasta = pathlib.Path(temporaria)
         montar_livro(pasta)
+        antes, depois = pathlib.Path(capturas) / "antes.png", pathlib.Path(capturas) / "depois.png"
+        fotografou = False
         app = App(binario, pasta, escrita=True)
         try:
+            if app.esperar_linha("seleção: antes de arrastar") is None:
+                falhas.append("passada 9: a interface não chegou ao trecho da seleção")
+                return
+            if FORA_DA_TELA and shutil.which("import") is not None and shutil.which("magick") is not None:
+                capturar_o_display_virtual(str(antes))
+            if app.esperar_linha("seleção por arraste:") is None:
+                falhas.append("passada 9: a interface não concluiu o arraste de seleção")
+                return
+            if FORA_DA_TELA and shutil.which("import") is not None and shutil.which("magick") is not None:
+                capturar_o_display_virtual(str(depois))
+                fotografou = True
             if app.esperar_linha("foco:") is None:
                 falhas.append("passada 9: a interface não chegou ao fim do roteiro")
                 return
@@ -687,6 +723,30 @@ def passada_da_escrita(binario: str, falhas: list[str]) -> None:
             falhas.append(f"passada 9: com o botão desligado o sinal não ficou reto: {desligada!r}")
         if 'fim=["c" --]' not in app.linha_com("tipografia: em código"):
             falhas.append(f"passada 9: dentro de um bloco de código o sinal foi trocado: {app.linha_com('tipografia: em código')!r}")
+        arraste = app.linha_com("seleção por arraste:")
+        achado_arraste = re.search(
+            r'texto="([^"]+)" barra="Seleção: \d+ palavras?" camada=(-?\d+)/(\S+) linha=(\S+)/(-?\d+|auto) cursor=(-?\d+) retângulo=(\d+)x(\d+) cliqueNoTexto=(true|false)',
+            arraste,
+        )
+        if achado_arraste is None:
+            falhas.append(f"passada 9: a seleção por arraste não funcionou: {arraste!r}")
+        else:
+            texto_sel, z_sel, pe_sel, pos_linha, z_linha, z_cur, larg, alt, clique_ok = achado_arraste.groups()
+            z_sel_i, z_cur_i = int(z_sel), int(z_cur)
+            z_linha_i = int(z_linha) if z_linha != "auto" else 0
+            if "\\n" in texto_sel or not texto_sel.startswith("Um parágrafo"):
+                falhas.append(f"passada 9: o arraste de clique simples não selecionou o trecho esperado: {arraste!r}")
+            if not (z_sel_i > 0 and pe_sel == "none" and pos_linha == "relative" and z_sel_i < z_linha_i < z_cur_i):
+                falhas.append(f"passada 9: a camada de seleção ficou atrás do papel ou na frente do texto: {arraste!r}")
+            if not (int(larg) > 20 and int(alt) > 10 and clique_ok == "true"):
+                falhas.append(f"passada 9: retângulo de seleção ou clique no texto falhou: {arraste!r}")
+        if fotografou:
+            pontos_antes, pontos_depois = pontos_da_selecao(antes), pontos_da_selecao(depois)
+            print(f"  pontos da seleção na tela: {pontos_antes} antes, {pontos_depois} depois")
+            if pontos_depois - pontos_antes < 500:
+                falhas.append(
+                    f"passada 9: o realce da seleção não apareceu na tela ({pontos_antes} pontos antes, {pontos_depois} depois)"
+                )
         painel = app.linha_com("busca: painel")
         if "painel=true" not in painel or 'campo="Buscar"' not in painel or "substituir todos" not in painel:
             falhas.append(f"passada 9: Ctrl+F não abriu a busca em português: {painel!r}")

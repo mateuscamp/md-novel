@@ -267,12 +267,25 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   /* A folha acompanha o zoom do texto (`--md-novel-zoom`, que o `main.ts`
      define): aproximar aumenta a folha e as margens junto com as letras. */
   max-width: calc(19cm * var(--md-novel-zoom, 1)); margin: 24px auto; min-height: calc(100% - 48px);
-  padding: calc(2cm * var(--md-novel-zoom, 1)) clamp(20px, 7vw, calc(2cm * var(--md-novel-zoom, 1)));
+  /* As margens laterais da folha ficam em `.cm-line` (`padding-inline`), não
+     aqui: o `drawSelection()` do CodeMirror recua os retângulos de seleção
+     multilinhas pelo padding horizontal de `.cm-line`, mantendo o realce
+     dentro da coluna de texto em vez de vazar nas margens do papel. */
+  padding: calc(2cm * var(--md-novel-zoom, 1)) 0;
   background: var(--papel); color: var(--tinta); caret-color: var(--tinta);
   border-radius: 2px; box-shadow: var(--sombra);
 }
 /* O cursor e a seleção são desenhados pelo editor (`drawSelection`): o
-   cursor tem a altura da letra, não a da linha. */
+   cursor tem a altura da letra, não a da linha. Como `.cm-content` pinta o
+   fundo do papel, a `.cm-selectionLayer` (criada com `z-index` negativo em
+   estilo inline) ficaria escondida atrás dele: subimos a seleção acima do
+   papel sem capturar o mouse, e mantemos as linhas acima dela e abaixo do
+   cursor (`z-index: 150`). */
+#folha .cm-selectionLayer { z-index: 1 !important; pointer-events: none; }
+#folha .cm-line {
+  position: relative; z-index: 2;
+  padding-inline: clamp(20px, 7vw, calc(2cm * var(--md-novel-zoom, 1)));
+}
 #folha .cm-cursor, #folha .cm-dropCursor { border-left: 1.5px solid var(--tinta); }
 #folha .cm-selectionBackground,
 #folha .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--selecao); }
@@ -303,7 +316,9 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
    do estilo do livro (espaço antes e depois). `!important` porque a regra
    de um estilo nomeado tem o mesmo peso e vem depois. */
 .cm-content .cm-line.md-novel-separador {
-  height: 0 !important; padding: 0 !important; font-size: 0 !important; line-height: 0 !important; overflow: hidden;
+  /* Só o padding vertical zera: preservar o padding-inline evita que a
+     seleção vaze nas margens se uma separadora for a primeira `.cm-line` da viewport. */
+  height: 0 !important; padding-block: 0 !important; font-size: 0 !important; line-height: 0 !important; overflow: hidden;
 }
 
 /* A quebra de cena (ADR 0003): o parágrafo só com `&nbsp;` é a linha em

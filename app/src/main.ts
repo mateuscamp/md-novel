@@ -1862,6 +1862,7 @@ async function roteiroDaSessao(): Promise<void> {
  *  para as aspas e o travessão passarem por onde passam com o autor, e abre
  *  a busca com a tecla. */
 async function roteiroDaEscrita(): Promise<void> {
+  const espera = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
   const quadro = () => new Promise((resolve) => requestAnimationFrame(resolve));
   // Uma tecla por vez, com uma folga entre elas: é assim que o editor as
   // recebe do autor. Coladas num bloco só, elas são texto colado, e texto
@@ -1869,7 +1870,7 @@ async function roteiroDaEscrita(): Promise<void> {
   const digitar = async (texto: string) => {
     for (const letra of texto) {
       document.execCommand("insertText", false, letra);
-      await new Promise((resolve) => window.setTimeout(resolve, 0));
+      await espera(0);
     }
   };
   editor.focar();
@@ -1881,6 +1882,56 @@ async function roteiroDaEscrita(): Promise<void> {
   await quadro();
   registrar(`tipografia: desligada fim=[${editor.texto().slice(-7)}] apertado=${botaoDasAspas.getAttribute("aria-pressed")}`);
   botaoDasAspas.click();
+  // Arrastar com o botão esquerdo para selecionar texto e conferir que a
+  // camada de seleção aparece por cima do papel e abaixo das letras.
+  editor.irPara(0);
+  await quadro();
+  await quadro();
+  registrar("seleção: antes de arrastar");
+  await espera(1000);
+  const corpo = editor.view.contentDOM.querySelector<HTMLElement>(
+    ".cm-line:not([data-md-novel-estilo]):not(.md-novel-titulo):not(.md-novel-marcador):not(.md-novel-vazia)",
+  );
+  if (corpo !== null) {
+    const inicio = editor.view.posAtDOM(corpo);
+    const linhaDoc = editor.view.state.doc.lineAt(inicio);
+    const fim = Math.min(inicio + 30, linhaDoc.to);
+    const pontoA = editor.view.coordsAtPos(inicio);
+    const pontoB = editor.view.coordsAtPos(fim);
+    if (pontoA !== null && pontoB !== null) {
+      const x1 = (pontoA.left + pontoA.right) / 2;
+      const y1 = (pontoA.top + pontoA.bottom) / 2;
+      const x2 = (pontoB.left + pontoB.right) / 2;
+      const y2 = (pontoB.top + pontoB.bottom) / 2;
+      const alvo = document.elementFromPoint(x1, y1);
+      // `detail: 1` reproduz clique simples com arraste; omitir deixaria 0, que
+      // o CodeMirror trata no ramo de triplo clique (linha inteira).
+      alvo?.dispatchEvent(
+        new MouseEvent("mousedown", { clientX: x1, clientY: y1, button: 0, buttons: 1, detail: 1, bubbles: true, cancelable: true }),
+      );
+      document.dispatchEvent(
+        new MouseEvent("mousemove", { clientX: x2, clientY: y2, button: 0, buttons: 1, bubbles: true, cancelable: true }),
+      );
+      document.dispatchEvent(
+        new MouseEvent("mouseup", { clientX: x2, clientY: y2, button: 0, buttons: 0, detail: 1, bubbles: true, cancelable: true }),
+      );
+      await quadro();
+      await quadro();
+      const camadaSelecao = editor.view.dom.querySelector<HTMLElement>(".cm-selectionLayer");
+      const camadaCursor = editor.view.dom.querySelector<HTMLElement>(".cm-cursorLayer");
+      const fundo = editor.view.dom.querySelector<HTMLElement>(".cm-selectionBackground");
+      const retangulo = fundo?.getBoundingClientRect();
+      const estiloSelecao = camadaSelecao === null ? null : getComputedStyle(camadaSelecao);
+      const estiloLinha = getComputedStyle(corpo);
+      const estiloCursor = camadaCursor === null ? null : getComputedStyle(camadaCursor);
+      const alvoNoMeio = document.elementFromPoint((x1 + x2) / 2, (y1 + y2) / 2);
+      const cliqueNoTexto = alvoNoMeio !== null && editor.view.contentDOM.contains(alvoNoMeio);
+      registrar(
+        `seleção por arraste: texto="${editor.selecao().replace(/\n/g, "\\n")}" barra="${palavrasDaSelecao.textContent}" camada=${estiloSelecao?.zIndex ?? "ausente"}/${estiloSelecao?.pointerEvents ?? "ausente"} linha=${estiloLinha.position}/${estiloLinha.zIndex} cursor=${estiloCursor?.zIndex ?? "ausente"} retângulo=${Math.round(retangulo?.width ?? 0)}x${Math.round(retangulo?.height ?? 0)} cliqueNoTexto=${cliqueNoTexto}`,
+      );
+      await espera(1000);
+    }
+  }
   editor.view.contentDOM.dispatchEvent(
     new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }),
   );
