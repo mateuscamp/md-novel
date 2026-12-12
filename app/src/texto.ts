@@ -47,6 +47,47 @@ export function contarPalavras(texto: string): number {
   return palavras;
 }
 
+const limparEnfase = (trecho: string): string =>
+  trecho.replaceAll("&nbsp;", " ").replaceAll("*", "").replaceAll("~~", "");
+
+/** Conta pontos Unicode (como `str::chars().count()` no Rust), não unidades UTF-16. */
+function contarPontos(texto: string): number {
+  let total = 0;
+  for (const _ of texto) total += 1;
+  return total;
+}
+
+/**
+ * Conta os caracteres com espaço de um capítulo, próximo do que o Word mostra
+ * no `.docx` exportado.
+ *
+ * Quebras de linha (`\n`, `\r\n`) não entram na conta, como no Word. Linhas
+ * `:::` (blocos de estilo) e a quebra de cena (linha só com `&nbsp;`) valem
+ * zero. No resto do texto, `&nbsp;` conta como um espaço, `# ` de título (e
+ * `#` no fim, quando não colado num parágrafo) não entra, e os marcadores de
+ * ênfase (`*`, `**`, `~~`) são desconsiderados.
+ */
+export function contarCaracteres(texto: string): number {
+  let total = 0;
+  let emParagrafo = false;
+  for (const linha of linhasDe(texto)) {
+    if (MARCADOR_DE_BLOCO.test(linha) || aparar(linha) === "&nbsp;") {
+      emParagrafo = false;
+      continue;
+    }
+    if (!emParagrafo) {
+      const titulo = tituloDaLinha(linha);
+      if (titulo !== null) {
+        total += contarPontos(limparEnfase(titulo));
+        continue;
+      }
+    }
+    emParagrafo = aparar(linha) !== "";
+    total += contarPontos(limparEnfase(linha));
+  }
+  return total;
+}
+
 /**
  * O título do capítulo: o texto do primeiro título Markdown (`# ...`) que
  * tenha texto. `null` se o capítulo não tem.

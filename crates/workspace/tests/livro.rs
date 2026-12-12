@@ -352,24 +352,25 @@ fn resumos_trazem_titulo_e_palavras_de_cada_capitulo_na_ordem() {
 
     let resumos = livro.resumos().expect("resumos");
 
-    let visto: Vec<(&str, Option<&str>, Option<usize>)> = resumos
+    let visto: Vec<_> = resumos
         .iter()
         .map(|resumo| {
             (
                 resumo.nome.as_str(),
                 resumo.titulo.as_deref(),
                 resumo.palavras,
+                resumo.caracteres,
             )
         })
         .collect();
     assert_eq!(
         visto,
         [
-            ("01-abertura.md", None, Some(5)),
-            ("02-a-casa.md", Some("A casa"), Some(6)),
+            ("01-abertura.md", None, Some(5), Some(32)),
+            ("02-a-casa.md", Some("A casa"), Some(6), Some(27)),
             // Capítulo que não dá para ler continua na lista, sem números:
             // o erro aparece quando o autor tenta abri-lo.
-            ("03-quebrado.md", None, None),
+            ("03-quebrado.md", None, None, None),
         ]
     );
 }

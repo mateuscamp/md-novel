@@ -14,4 +14,4 @@ pub use busca::{Achado, AchadosNoCapitulo, Busca, MAXIMO_DE_ACHADOS, buscar_no_t
 pub use erro::ErroWorkspace;
 pub use livro::{Capitulo, Gravacao, Livro, ResumoDoCapitulo, criar_livro, nome_de_livro};
 pub use saida::SaidaPendente;
-pub use texto::{contar_palavras, titulo_do_texto};
+pub use texto::{contar_caracteres, contar_palavras, titulo_do_texto};

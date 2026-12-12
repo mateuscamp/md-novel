@@ -20,6 +20,7 @@ pub struct CapituloNaLista {
     pub nome: String,
     pub titulo: Option<String>,
     pub palavras: Option<usize>,
+    pub caracteres: Option<usize>,
 }
 
 /// O livro como a interface precisa: nomes, CSS pronto e avisos para o autor.
@@ -389,11 +390,13 @@ fn montar(livro: &Livro) -> Result<LivroAberto, ErroDeComando> {
                 nome,
                 titulo,
                 palavras,
+                caracteres,
             } = resumo;
             CapituloNaLista {
                 nome,
                 titulo,
                 palavras,
+                caracteres,
             }
         })
         .collect();
@@ -549,11 +552,13 @@ estilos:
                     nome: "01.md".to_owned(),
                     titulo: Some("A casa".to_owned()),
                     palavras: Some(6),
+                    caracteres: Some(27),
                 },
                 CapituloNaLista {
                     nome: "02.md".to_owned(),
                     titulo: None,
                     palavras: Some(2),
+                    caracteres: Some(10),
                 },
             ]
         );
@@ -579,6 +584,7 @@ estilos:
         assert_eq!(nomes(&livro), ["01.md", "02.md"]);
         assert_eq!(livro.capitulos[0].titulo, None);
         assert_eq!(livro.capitulos[0].palavras, Some(1));
+        assert_eq!(livro.capitulos[0].caracteres, Some(2));
         // O caminho real: no macOS a pasta temporária fica atrás de um link
         // (`/var` aponta para `/private/var`), e o app mostra o destino.
         let real = pasta.path().canonicalize().expect("caminho real");
@@ -702,6 +708,7 @@ estilos:
         assert_eq!(criado.nome, "02-a-casa.md");
         assert_eq!(nomes(&criado.livro), ["01.md", "02-a-casa.md"]);
         assert_eq!(criado.livro.capitulos[1].palavras, Some(0));
+        assert_eq!(criado.livro.capitulos[1].caracteres, Some(0));
         assert_eq!(
             fs::read(pasta.path().join("02-a-casa.md")).expect("ler"),
             b""

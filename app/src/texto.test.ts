@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { contarPalavras, tituloDoTexto } from "./texto.ts";
+import { contarCaracteres, contarPalavras, tituloDoTexto } from "./texto.ts";
 
 /** As linhas `esperado|texto` de um arquivo de casos do Rust, com `\n` desfeito. */
 function casos(arquivo: string): [string, string][] {
@@ -21,6 +21,12 @@ function casos(arquivo: string): [string, string][] {
 test("conta as palavras como os casos compartilhados com o Rust", () => {
   for (const [esperado, texto] of casos("contagem.txt")) {
     assert.equal(contarPalavras(texto), Number(esperado), `texto: ${JSON.stringify(texto)}`);
+  }
+});
+
+test("conta os caracteres com espaço como os casos compartilhados com o Rust", () => {
+  for (const [esperado, texto] of casos("caracteres.txt")) {
+    assert.equal(contarCaracteres(texto), Number(esperado), `texto: ${JSON.stringify(texto)}`);
   }
 });
 

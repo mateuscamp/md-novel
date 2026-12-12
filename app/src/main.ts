@@ -58,11 +58,13 @@ import {
   comTextoAoVivo,
   nomeDeExibicao,
   numero,
+  rotuloDeContagem,
   rotuloDePalavras,
+  totalDeCaracteres,
   totalDePalavras,
 } from "./resumo.ts";
 import { lerPreferencia, type Preferencia, proximaPreferencia, rotuloDaPreferencia, temaEfetivo } from "./tema.ts";
-import { contarPalavras } from "./texto.ts";
+import { contarCaracteres, contarPalavras } from "./texto.ts";
 import { ofertaDeConversao } from "./tipografia.ts";
 
 interface LivroAberto {
@@ -269,11 +271,13 @@ function mostrarContagem(): void {
   if (capituloAtual !== null) capitulos = comTextoAoVivo(capitulos, capituloAtual, editor.texto());
   const aberto = capitulos.find((capitulo) => capitulo.nome === capituloAtual);
   const total = totalDePalavras(capitulos);
+  const totalCaracteres = totalDeCaracteres(capitulos);
   resumoDoLivro.textContent =
     capitulos.length === 0
       ? ""
       : `${numero(capitulos.length)} ${capitulos.length === 1 ? "capítulo" : "capítulos"} · ${rotuloDePalavras(total)}`;
-  palavrasDoLivro.textContent = capitulos.length === 0 ? "" : `Livro: ${rotuloDePalavras(total)}`;
+  palavrasDoLivro.textContent =
+    capitulos.length === 0 ? "" : `Livro: ${rotuloDeContagem(total, totalCaracteres)}`;
   mostrarHoje(total);
   if (aberto === undefined) {
     nomeDoCapitulo.textContent = "";
@@ -283,14 +287,17 @@ function mostrarContagem(): void {
   }
   nomeDoCapitulo.textContent = nomeDeExibicao(aberto);
   arquivoDoCapitulo.textContent = aberto.titulo === null ? "" : aberto.nome;
-  palavrasDoCapitulo.textContent = `Capítulo: ${rotuloDePalavras(aberto.palavras)}`;
+  palavrasDoCapitulo.textContent = `Capítulo: ${rotuloDeContagem(aberto.palavras, aberto.caracteres)}`;
   const botao = botaoDoCapitulo(aberto.nome);
   if (botao) desenharItem(botao, aberto);
 }
 
 function mostrarSelecao(): void {
   const selecionado = editor.selecao();
-  palavrasDaSelecao.textContent = selecionado === "" ? "" : `Seleção: ${rotuloDePalavras(contarPalavras(selecionado))}`;
+  palavrasDaSelecao.textContent =
+    selecionado === ""
+      ? ""
+      : `Seleção: ${rotuloDeContagem(contarPalavras(selecionado), contarCaracteres(selecionado))}`;
 }
 
 // ---- Avisos e gravação ----
@@ -1845,14 +1852,24 @@ async function roteiroDosLivros(): Promise<void> {
  *  deixa o cursor num lugar conhecido, para a próxima abertura conferir. */
 async function roteiroDaSessao(): Promise<void> {
   const espera = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+  const quadro = () => new Promise((resolve) => requestAnimationFrame(resolve));
   botaoDeHoje.click();
   campoDaMeta.value = "50";
   campoDaMeta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   await espera(ESPERA_PARA_CONTAR_MS * 3);
   registrar(`hoje: "${botaoDeHoje.textContent}" campo=${campoDaMeta.hidden ? "fechado" : "aberto"}`);
+  await quadro();
+  await quadro();
+  const rolagemAntes = Math.round(editor.view.scrollDOM.scrollTop);
   const segundo = capitulos[1]?.nome;
   if (segundo !== undefined) botaoDoCapitulo(segundo)?.click();
   for (let vez = 0; vez < 100 && capituloAtual !== segundo; vez += 1) await espera(50);
+  await quadro();
+  await quadro();
+  const area = editor.view.scrollDOM;
+  registrar(
+    `troca de capítulo: antes=${rolagemAntes} depois=${Math.round(area.scrollTop)} cursor=${editor.posicao()} rolável=${area.scrollHeight > area.clientHeight}`,
+  );
   editor.irPara(7);
   await espera(ESPERA_PARA_GUARDAR_ONDE_MS * 2);
   registrar(`onde guardado: capítulo=${capituloAtual} posição=${editor.posicao()}`);

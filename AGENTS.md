@@ -104,10 +104,10 @@ comando. ADRs em `docs/adr/`.
   `SaidaPendente`; o resto no armazenamento da janela. Cache e configuração do app, quando existirem, vão fora dela.
 - Limite ou guarda nova (tamanho, faixa, extensão) vem com o teste que
   reprova quando ela é removida.
-- Contagem de palavras e título do capítulo existem duas vezes, em
-  `crates/workspace/src/texto.rs` e em `app/src/texto.ts`. Mudou a regra:
-  primeiro o caso novo em `crates/workspace/tests/fixtures/`, depois os dois
-  lados, no mesmo commit.
+- Contagem de palavras, caracteres com espaço e título do capítulo existem duas
+  vezes, em `crates/workspace/src/texto.rs` e em `app/src/texto.ts`. Mudou a
+  regra: primeiro o caso novo em `crates/workspace/tests/fixtures/`, depois os
+  dois lados, no mesmo commit.
 - O que é título quem decide é o Pandoc, não o CommonMark. Antes de escrever
   um caso em `titulos.txt`, confira com `pandoc -f markdown -t native`;
   `crates/exportar/tests/titulos_pandoc.rs` reprova o caso que o Pandoc não

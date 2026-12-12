@@ -8,7 +8,7 @@ use std::str;
 
 use crate::erro::ErroWorkspace;
 use crate::saida::{SaidaPendente, renomear_sem_sobrescrever};
-use crate::texto::{contar_palavras, titulo_do_texto};
+use crate::texto::{contar_caracteres, contar_palavras, titulo_do_texto};
 
 /// Marca de ordem de bytes do UTF-8, que alguns editores do Windows gravam.
 const BOM: &[u8] = b"\xEF\xBB\xBF";
@@ -124,6 +124,8 @@ pub struct ResumoDoCapitulo {
     pub titulo: Option<String>,
     /// `None` quando o arquivo não pôde ser lido como capítulo.
     pub palavras: Option<usize>,
+    /// Caracteres com espaço; `None` quando o arquivo não pôde ser lido.
+    pub caracteres: Option<usize>,
 }
 
 /// O que `Capitulo::salvar` fez.
@@ -360,6 +362,7 @@ impl Livro {
                 ResumoDoCapitulo {
                     titulo: texto.and_then(titulo_do_texto),
                     palavras: texto.map(contar_palavras),
+                    caracteres: texto.map(contar_caracteres),
                     nome,
                 }
             })

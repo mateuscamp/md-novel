@@ -181,6 +181,16 @@ function dentroDeCodigo(estado: EditorState, posicao: number): boolean {
   return false;
 }
 
+/** Volta a rolagem da folha para o início e avisa o CodeMirror na hora:
+ *  `setState` reaproveita o `.cm-scroller`, e sem o evento `scroll` o
+ *  `focus()` logo em seguida veria `scrollTop === 0` com `lastScrollTop > 0`
+ *  e puxaria o capítulo novo para a altura do anterior. */
+export function rolarParaOTopo(area: Pick<HTMLElement, "scrollTop" | "scrollLeft" | "dispatchEvent">): void {
+  area.scrollTop = 0;
+  area.scrollLeft = 0;
+  area.dispatchEvent(new Event("scroll"));
+}
+
 export function criarEditor(
   pai: HTMLElement,
   { aoMudar, aoSalvar, aoSelecionar, maquinaDeEscrever, tipografia }: AoEditar,
@@ -273,7 +283,10 @@ export function criarEditor(
   const view = new EditorView({ parent: pai, state: EditorState.create({ doc: "", extensions: extensoes }) });
   return {
     view,
-    definirTexto: (texto) => view.setState(EditorState.create({ doc: texto, extensions: extensoes })),
+    definirTexto: (texto) => {
+      view.setState(EditorState.create({ doc: texto, extensions: extensoes }));
+      rolarParaOTopo(view.scrollDOM);
+    },
     texto: () => view.state.doc.toString(),
     selecao: () =>
       view.state.selection.ranges

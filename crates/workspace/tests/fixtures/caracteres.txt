@@ -1,0 +1,23 @@
+# Casos da contagem de caracteres com espaço, lidos pelos testes do Rust
+# (crates/workspace) e da interface (app/src/texto.test.ts): as duas
+# implementações têm de dar o mesmo número. Formato: caracteres|texto, com \n
+# no lugar da quebra de linha.
+0|
+18|Uma frase simples.
+29|Coração — “aspas” e travessão
+22|# Capítulo um\n\nTexto aqui.
+14|Texto.\n# Colado
+14|::: {custom-style="Epígrafe"}\nA pele guarda.\n:::
+12|:::: {.nota}\ndentro conta\n::::
+24|**negrito**, *itálico* e ~~corte~~
+50|Um parágrafo com *ênfase*, com **força** e com ~~um corte~~.
+0|&nbsp;
+0|  &nbsp;  
+15|Fim.\n\n&nbsp;\n\nOutra cena.
+12|antes&nbsp;depois
+6|&NBSP;
+3|~10
+5|A 𝄞 B
+6|# Um\n## Dois
+12|# *Título* ~~velho~~ ##
+3|   

@@ -1,7 +1,7 @@
 //! Contagem de palavras e título do capítulo, pelos casos compartilhados com
 //! a interface.
 
-use workspace::{contar_palavras, titulo_do_texto};
+use workspace::{contar_caracteres, contar_palavras, titulo_do_texto};
 
 /// As linhas `esperado|texto` de um arquivo de casos, com `\n` desfeito.
 fn casos(arquivo: &str) -> Vec<(String, String)> {
@@ -25,6 +25,14 @@ fn conta_as_palavras_como_os_casos_compartilhados() {
     for (esperado, texto) in casos(include_str!("fixtures/contagem.txt")) {
         let esperado: usize = esperado.parse().expect("número de palavras");
         assert_eq!(contar_palavras(&texto), esperado, "texto: {texto:?}");
+    }
+}
+
+#[test]
+fn conta_os_caracteres_como_os_casos_compartilhados() {
+    for (esperado, texto) in casos(include_str!("fixtures/caracteres.txt")) {
+        let esperado: usize = esperado.parse().expect("número de caracteres");
+        assert_eq!(contar_caracteres(&texto), esperado, "texto: {texto:?}");
     }
 }
 

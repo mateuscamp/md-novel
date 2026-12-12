@@ -30,6 +30,47 @@ pub fn contar_palavras(texto: &str) -> usize {
         .count()
 }
 
+/// Conta os caracteres com espaço de um capítulo, próximo do que o Word mostra
+/// no `.docx` exportado.
+///
+/// Quebras de linha (`\n`, `\r\n`) não entram na conta, como no Word. Linhas
+/// `:::` (blocos de estilo) e a quebra de cena (linha só com `&nbsp;`) valem
+/// zero. No resto do texto, `&nbsp;` conta como um espaço, `# ` de título (e
+/// `#` no fim, quando não colado num parágrafo) não entra, e os marcadores de
+/// ênfase (`*`, `**`, `~~`) são desconsiderados.
+///
+/// ```
+/// assert_eq!(workspace::contar_caracteres("# Um\n\nA *casa* — enfim."), 17);
+/// assert_eq!(workspace::contar_caracteres("Fim.\n\n&nbsp;\n\nOutra cena."), 15);
+/// ```
+pub fn contar_caracteres(texto: &str) -> usize {
+    let mut total = 0_usize;
+    let mut em_paragrafo = false;
+    for linha in texto.lines() {
+        if linha.trim_start().starts_with(":::") || linha.trim() == ESPACO_POR_EXTENSO {
+            em_paragrafo = false;
+            continue;
+        }
+        match titulo_da_linha(linha) {
+            Some(titulo) if !em_paragrafo => {
+                total += limpar_enfase(&titulo).chars().count();
+                continue;
+            }
+            Some(_) | None => {}
+        }
+        em_paragrafo = !linha.trim().is_empty();
+        total += limpar_enfase(linha).chars().count();
+    }
+    total
+}
+
+fn limpar_enfase(trecho: &str) -> String {
+    trecho
+        .replace(ESPACO_POR_EXTENSO, " ")
+        .replace('*', "")
+        .replace("~~", "")
+}
+
 /// O título do capítulo: o texto do primeiro título Markdown (`# ...`) que
 /// tenha texto. `None` se o capítulo não tem.
 ///

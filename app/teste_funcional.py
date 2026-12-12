@@ -33,7 +33,8 @@ Dezessete passadas:
    três escolhas voltam.
 9. escrita: aspas e hifens digitados viram aspas curvas e travessão, o botão
    desliga a troca, e Ctrl+F abre a busca em português e acha a palavra.
-10. sessão: define a meta do dia, troca de capítulo e fecha; aberto de novo
+10. sessão: define a meta do dia, troca de capítulo (e confere que o
+    novo capítulo abre no topo) e fecha; aberto de novo
     sem dizer a pasta, o app volta ao mesmo livro, capítulo e cursor, com a
     conta de palavras de hoje.
 11. capítulo novo: o botão da lateral sugere o próximo número, cria o
@@ -134,6 +135,29 @@ def contar_palavras(texto: str) -> int:
         for trecho in linha.replace("&nbsp;", " ").split()
         if any(caractere.isalnum() for caractere in trecho)
     )
+
+
+def contar_caracteres(texto: str) -> int:
+    """A regra de `crates/workspace/src/texto.rs`, refeita aqui para conferir
+    os caracteres com espaço na tela sem perguntar ao próprio app."""
+    def limpar(trecho: str) -> str:
+        return trecho.replace("&nbsp;", " ").replace("*", "").replace("~~", "")
+
+    total = 0
+    em_paragrafo = False
+    for linha in texto.splitlines():
+        if linha.lstrip().startswith(":::") or linha.strip() == "&nbsp;":
+            em_paragrafo = False
+            continue
+        if not em_paragrafo and linha.startswith("#"):
+            resto = linha.lstrip("#")
+            if resto == "" or resto[0].isspace():
+                titulo = resto.strip().rstrip("#").replace("*", "").strip()
+                total += len(limpar(titulo))
+                continue
+        em_paragrafo = linha.strip() != ""
+        total += len(limpar(linha))
+    return total
 
 
 def inteiro(texto: str) -> int:
@@ -350,21 +374,32 @@ def passada_do_salvamento_automatico(binario: str, falhas: list[str]) -> None:
         rolagem = app.linha_com("rolagem:").removeprefix("[interface] rolagem: área ").replace("px", "").split(" de ")
         exigir(len(rolagem) == 2 and int(rolagem[0]) < int(rolagem[1]), f"o editor não rola por dentro: {rolagem}")
 
-        # A lateral e a barra de status: título, arquivo e palavras do capítulo
-        # aberto, antes e depois de digitar, contra a conta feita aqui.
+        # A lateral e a barra de status: título, arquivo, palavras e caracteres
+        # com espaço do capítulo aberto e do livro, antes e depois de digitar.
         do_capitulo = contar_palavras(original.decode())
         do_livro = do_capitulo + contar_palavras(SEGUNDO_CAPITULO.decode())
-        for quando, a_mais in (("antes", 0), ("depois", PALAVRAS_DA_FRASE)):
+        chars_do_capitulo = contar_caracteres(original.decode())
+        chars_do_livro = chars_do_capitulo + contar_caracteres(SEGUNDO_CAPITULO.decode())
+        chars_da_frase = contar_caracteres(FRASE)
+        for quando, palavras_a_mais, chars_a_mais in (("antes", 0, 0), ("depois", PALAVRAS_DA_FRASE, chars_da_frase)):
             linha = app.linha_com(f"contagem {quando}:")
             achado = re.search(
-                r'capítulo="Capítulo: ([\d.]+) palavras" livro="Livro: ([\d.]+) palavras" '
+                r'capítulo="Capítulo: ([\d.]+) palavras · ([\d.]+) caracteres?" '
+                r'livro="Livro: ([\d.]+) palavras · ([\d.]+) caracteres?" '
                 r'resumo="2 capítulos · ([\d.]+) palavras" item="Capítulo um \| ([\d.]+) \| 01-abertura.md"',
                 linha,
             )
             exigir(achado is not None, f"contagem {quando}: {linha!r}")
             if achado is not None:
                 visto = [inteiro(numero) for numero in achado.groups()]
-                esperado = [do_capitulo + a_mais, do_livro + a_mais, do_livro + a_mais, do_capitulo + a_mais]
+                esperado = [
+                    do_capitulo + palavras_a_mais,
+                    chars_do_capitulo + chars_a_mais,
+                    do_livro + palavras_a_mais,
+                    chars_do_livro + chars_a_mais,
+                    do_livro + palavras_a_mais,
+                    do_capitulo + palavras_a_mais,
+                ]
                 exigir(visto == esperado, f"contagem {quando}: na tela {visto}, esperado {esperado}")
 
         tema = app.linha_com("tema:")
@@ -725,17 +760,19 @@ def passada_da_escrita(binario: str, falhas: list[str]) -> None:
             falhas.append(f"passada 9: dentro de um bloco de código o sinal foi trocado: {app.linha_com('tipografia: em código')!r}")
         arraste = app.linha_com("seleção por arraste:")
         achado_arraste = re.search(
-            r'texto="([^"]+)" barra="Seleção: \d+ palavras?" camada=(-?\d+)/(\S+) linha=(\S+)/(-?\d+|auto) cursor=(-?\d+) retângulo=(\d+)x(\d+) cliqueNoTexto=(true|false)',
+            r'texto="([^"]+)" barra="Seleção: ([\d.]+) palavras? · ([\d.]+) caracteres?" camada=(-?\d+)/(\S+) linha=(\S+)/(-?\d+|auto) cursor=(-?\d+) retângulo=(\d+)x(\d+) cliqueNoTexto=(true|false)',
             arraste,
         )
         if achado_arraste is None:
             falhas.append(f"passada 9: a seleção por arraste não funcionou: {arraste!r}")
         else:
-            texto_sel, z_sel, pe_sel, pos_linha, z_linha, z_cur, larg, alt, clique_ok = achado_arraste.groups()
+            texto_sel, pal_sel, chars_sel, z_sel, pe_sel, pos_linha, z_linha, z_cur, larg, alt, clique_ok = achado_arraste.groups()
             z_sel_i, z_cur_i = int(z_sel), int(z_cur)
             z_linha_i = int(z_linha) if z_linha != "auto" else 0
             if "\\n" in texto_sel or not texto_sel.startswith("Um parágrafo"):
                 falhas.append(f"passada 9: o arraste de clique simples não selecionou o trecho esperado: {arraste!r}")
+            if inteiro(pal_sel) != contar_palavras(texto_sel) or inteiro(chars_sel) != contar_caracteres(texto_sel):
+                falhas.append(f"passada 9: contagem da seleção não bate com o trecho selecionado: {arraste!r}")
             if not (z_sel_i > 0 and pe_sel == "none" and pos_linha == "relative" and z_sel_i < z_linha_i < z_cur_i):
                 falhas.append(f"passada 9: a camada de seleção ficou atrás do papel ou na frente do texto: {arraste!r}")
             if not (int(larg) > 20 and int(alt) > 10 and clique_ok == "true"):
@@ -761,6 +798,10 @@ def passada_da_sessao(binario: str, falhas: list[str]) -> None:
     ) as dados:
         pasta = pathlib.Path(temporaria)
         montar_livro(pasta)
+        # Deixa o segundo capítulo longo (em LF como o original) para ter rolagem.
+        (pasta / "02-a-casa.md").write_bytes(
+            SEGUNDO_CAPITULO + b"\n" + (PARAGRAFO.replace("\r\n", "\n") * 60).encode()
+        )
         # Primeira janela: meta de 50, segundo capítulo, cursor na posição 7, fecha.
         app = App(binario, pasta, sessao=True, fechar=True, dados=pathlib.Path(dados))
         try:
@@ -779,6 +820,16 @@ def passada_da_sessao(binario: str, falhas: list[str]) -> None:
             falhas.append(f"passada 10: o livro novo não abriu no começo, com a conta zerada: {abertura!r}")
         if f'hoje: "Hoje: {PALAVRAS_DA_FRASE} de 50 palavras" campo=fechado' not in app.linha_com("hoje:"):
             falhas.append(f"passada 10: a meta não entrou ou a conta de hoje está errada: {app.linha_com('hoje:')!r}")
+        troca = app.linha_com("troca de capítulo:")
+        achado_troca = re.search(r"antes=(\d+) depois=(\d+) cursor=(\d+) rolável=(true|false)", troca)
+        if achado_troca is None:
+            falhas.append(f"passada 10: a interface não mediu a troca de capítulo: {troca!r}")
+        else:
+            antes_px, depois_px, cursor_pos, rolavel = achado_troca.groups()
+            if int(antes_px) <= 200 or rolavel != "true":
+                falhas.append(f"passada 10: a troca não partiu de um capítulo rolado para outro rolável: {troca!r}")
+            elif int(depois_px) != 0 or int(cursor_pos) != 0:
+                falhas.append(f"passada 10: trocar de capítulo não voltou ao início do texto: {troca!r}")
         if "onde guardado: capítulo=02-a-casa.md posição=7" not in app.linha_com("onde guardado:"):
             falhas.append(f"passada 10: {app.linha_com('onde guardado:')!r}")
         # Segunda janela: sem pasta na linha de comando, como pelo menu.
@@ -977,8 +1028,10 @@ def passada_dos_paragrafos(binario: str, falhas: list[str]) -> None:
         # Uma fala como outros programas gravam, já no arquivo ao abrir.
         with capitulo.open("ab") as fim:
             fim.write(b'\\-- "Oi", disse.\r\n\r\n')
-        # A quebra de cena não é palavra: a conta daqui trata o `&nbsp;` como espaço.
-        palavras_ao_abrir = contar_palavras(capitulo.read_bytes().decode())
+        # A quebra de cena não é palavra nem caractere: a conta daqui zera a linha só com `&nbsp;`.
+        texto_ao_abrir = capitulo.read_bytes().decode()
+        palavras_ao_abrir = contar_palavras(texto_ao_abrir)
+        chars_ao_abrir = contar_caracteres(texto_ao_abrir)
         app = App(binario, pasta, paragrafos=True)
         try:
             if app.esperar_linha("foco:") is None:
@@ -992,10 +1045,12 @@ def passada_dos_paragrafos(binario: str, falhas: list[str]) -> None:
             or 'botão="Converter" antes=true depois=true some=true' not in oferta
         ):
             falhas.append(f"passada 14: o app não ofereceu a conversão ao abrir, ou o botão não converteu: {oferta!r}")
-        contagem = re.search(r'capítulo="Capítulo: ([\d.]+) palavras"', app.linha_com("contagem antes:"))
-        if contagem is None or inteiro(contagem[1]) != palavras_ao_abrir:
+        contagem = re.search(
+            r'capítulo="Capítulo: ([\d.]+) palavras · ([\d.]+) caracteres?"', app.linha_com("contagem antes:")
+        )
+        if contagem is None or inteiro(contagem[1]) != palavras_ao_abrir or inteiro(contagem[2]) != chars_ao_abrir:
             falhas.append(
-                f"passada 14: com uma quebra de cena no capítulo, a tela devia contar {palavras_ao_abrir} palavras: {app.linha_com('contagem antes:')!r}"
+                f"passada 14: com uma quebra de cena no capítulo, a tela devia contar {palavras_ao_abrir} palavras e {chars_ao_abrir} caracteres: {app.linha_com('contagem antes:')!r}"
             )
         quebra = re.search(
             r"longe=hidden altura=(\d+) com-o-cursor=à-vista altura=(\d+) tudo-selecionado=hidden", app.linha_com("quebra de cena:")

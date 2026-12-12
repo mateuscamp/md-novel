@@ -680,13 +680,33 @@ manuscrito, um clique sem querer põe texto de fora no meio do capítulo.
   do meio e é por onde o CodeMirror cola: antes da mudança, um por clique;
   depois, nenhum.
 
+## Caracteres com espaço na barra de status (2026-12-12)
+
+O autor pediu a contagem de caracteres com espaço na barra de baixo, ao lado das
+palavras, por ser critério comum de prêmios literários e editoras.
+
+- **Regra próxima ao Word / `.docx`** (`crates/workspace/src/texto.rs` e
+  `app/src/texto.ts`): conta pontos Unicode linha a linha sem incluir quebras de
+  linha (`\n`, `\r\n`), ignora linhas de bloco `:::` e quebras de cena (`&nbsp;`
+  sozinho na linha), trata `&nbsp;` no meio do texto como 1 espaço, desconsidera
+  `# ` inicial e `#` finais de título (quando não colado num parágrafo) e remove
+  marcadores de ênfase (`*`, `**`, `~~`). O arquivo compartilhado
+  `crates/workspace/tests/fixtures/caracteres.txt` mantém Rust e interface
+  idênticos.
+- **Resumo do capítulo ganha `caracteres`** (`ResumoDoCapitulo` e
+  `CapituloNaLista` passam a `{nome, titulo, palavras, caracteres}`), calculado
+  uma vez ao abrir o livro e ao vivo no capítulo aberto (`comTextoAoVivo`).
+- **Onde aparece**: em `Capítulo`, `Seleção` e `Livro` na barra de status
+  (`N palavras · M caracteres`); `Hoje` e a meta diária continuam apenas em
+  palavras, e a lateral mantém a contagem compacta de palavras.
+
 ## Governança
 
 | O que verifica | Mecanismo | Onde roda | Falha quando |
 |---|---|---|---|
 | Critério do spike | medição embutida no spike (latência e quadros) e captura de tela | Hyprland/RTX 4070 e M1, uma vez | p95 > 33 ms, janela sem aceleração ou tipografia errada |
 | Núcleo sem Tauri | `crates/estilo/tests/fronteira.rs` (já existe) e o mesmo teste em `crates/exportar` | `make check` | `tauri` aparece como dependência de um crate do núcleo |
-| Contagem e título iguais no Rust e na interface | `crates/workspace/tests/texto.rs` e `app/src/texto.test.ts`, os dois lendo `crates/workspace/tests/fixtures/` | `make check` | um dos lados dá outro número ou outro título para um caso do arquivo |
+| Contagem e título iguais no Rust e na interface | `crates/workspace/tests/texto.rs` e `app/src/texto.test.ts`, os dois lendo `crates/workspace/tests/fixtures/` (`contagem.txt`, `caracteres.txt` e `titulos.txt`) | `make check` | um dos lados dá outro número ou outro título para um caso dos arquivos |
 | Os casos de título são o que o Pandoc lê | `crates/exportar/tests/titulos_pandoc.rs`, que passa cada caso de `titulos.txt` pelo Pandoc | `make check` | o arquivo de casos afirma um título que o Pandoc não dá |
 | Aspas e travessão | `app/src/tipografia.test.ts` | `make check` | uma aspa abre onde devia fechar, dois hifens não viram travessão, ou algo é trocado numa linha `:::`, em código em linha ou em tabela |
 | A busca fala português | `app/src/busca.test.ts`, que lê os textos do pacote instalado | `make check` | o `@codemirror/search` tem um texto sem tradução, ou a tradução perde o `$` do número |
