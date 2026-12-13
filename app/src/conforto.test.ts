@@ -112,3 +112,11 @@ test("Ctrl+Shift+F abre a busca no livro; Ctrl+F sozinho continua sendo a busca 
   // O Shift não muda as outras teclas: em alguns teclados o + pede Shift.
   assert.equal(atalhoDaTecla("+", true, false, true), "zoom-aumentar");
 });
+test("nova janela e fechar aba usam modificador, preservando composição", () => {
+  assert.equal(atalhoDaTecla("N", true, false, true), "nova-janela");
+  assert.equal(atalhoDaTecla("w", true), "fechar-aba");
+  assert.equal(atalhoDaTecla("n", true, true, true), null);
+  assert.equal(atalhoDaTecla("w", true, true), null);
+  assert.equal(atalhoDaTecla("w", false), null);
+  assert.equal(atalhoDaTecla("n", true), null);
+});

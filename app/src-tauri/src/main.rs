@@ -6,11 +6,13 @@
 mod corretor;
 mod exportacao;
 mod fontes;
+mod janelas;
 mod memoria;
 mod sessao;
 
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
@@ -22,15 +24,15 @@ use crate::exportacao::ExportacaoFeita;
 use crate::fontes::FaceDeFonte;
 use crate::memoria::LivroLembrado;
 use crate::sessao::{
-    BuscaNoLivro, CapituloCriado, ErroDeComando, EstiloNoPainel, LivroAberto, LivroRenomeado,
+    BuscaNoLivro, CapituloCriado, ErroDeComando, EstiloNoPainel, LivroAberto, LivroRenomeado, Modo,
     Sessao,
 };
 
 #[derive(Default)]
 struct Estado {
-    sessao: Mutex<Sessao>,
-    /// Já houve um pedido de fechar que a página ainda não atendeu.
-    fechamento_pedido: AtomicBool,
+    janelas: Mutex<janelas::Janelas>,
+    proxima_janela: AtomicUsize,
+    historico: Mutex<()>,
     corretor: Mutex<EstadoDoCorretor>,
 }
 
@@ -47,8 +49,29 @@ struct EstadoDoCorretor {
 impl Estado {
     /// Um comando que entrou em pânico não pode travar o app para sempre: a
     /// sessão continua utilizável, e o que estava no disco continua lá.
-    fn sessao(&self) -> MutexGuard<'_, Sessao> {
-        self.sessao.lock().unwrap_or_else(PoisonError::into_inner)
+    fn sessao(&self, janela: &Window) -> GuardaSessao<'_> {
+        let mut janelas = self.janelas.lock().unwrap_or_else(PoisonError::into_inner);
+        janelas.sessao(janela.label());
+        GuardaSessao {
+            janelas,
+            rotulo: janela.label().to_owned(),
+        }
+    }
+}
+
+struct GuardaSessao<'a> {
+    janelas: MutexGuard<'a, janelas::Janelas>,
+    rotulo: String,
+}
+impl Deref for GuardaSessao<'_> {
+    type Target = Sessao;
+    fn deref(&self) -> &Sessao {
+        self.janelas.consultar(&self.rotulo)
+    }
+}
+impl DerefMut for GuardaSessao<'_> {
+    fn deref_mut(&mut self) -> &mut Sessao {
+        self.janelas.sessao(&self.rotulo)
     }
 }
 
@@ -56,21 +79,86 @@ impl Estado {
 /// `async` porque montar a lista lê todos os capítulos: fora da thread
 /// principal, a janela não trava enquanto isso.
 #[tauri::command(async)]
-fn livro_atual(estado: State<'_, Estado>) -> Result<Option<LivroAberto>, ErroDeComando> {
-    estado.sessao().livro_atual()
+fn livro_atual(
+    janela: Window,
+    estado: State<'_, Estado>,
+) -> Result<Option<LivroAberto>, ErroDeComando> {
+    estado.sessao(&janela).livro_atual()
+}
+
+#[tauri::command]
+fn modo_atual(janela: Window, estado: State<'_, Estado>) -> Modo {
+    estado.sessao(&janela).modo()
+}
+
+/// Troca a coleção, sem reclassificar a pasta aberta. Cada modo tem sua lista.
+#[tauri::command(async)]
+fn mudar_modo(
+    modo: Modo,
+    janela: Window,
+    app: AppHandle,
+    estado: State<'_, Estado>,
+) -> Result<Option<LivroAberto>, ErroDeComando> {
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut nova = Sessao::default();
+    nova.selecionar_modo(modo);
+    let pasta = memoria::ler_ultimo_livro(&pasta_de_dados(&app, modo)?);
+    let aberto = pasta.map(|pasta| nova.abrir_pasta(&pasta)).transpose()?;
+    *estado.sessao(&janela) = nova;
+    Ok(aberto)
+}
+
+#[tauri::command]
+fn fechar_capitulo(nome: String, janela: Window, estado: State<'_, Estado>) {
+    estado.sessao(&janela).fechar_capitulo(&nome);
+}
+
+#[tauri::command(async)]
+fn criar_documento(
+    pasta: String,
+    nome: String,
+    janela: Window,
+    estado: State<'_, Estado>,
+) -> Result<CapituloCriado, ErroDeComando> {
+    estado.sessao(&janela).criar_documento(&pasta, &nome)
+}
+
+/// Janela independente no mesmo processo: os comandos recebem sua identidade
+/// do Tauri, nunca da página. A sessão nasce vazia para escolher o material de apoio.
+#[tauri::command(async)]
+fn nova_janela(app: AppHandle, estado: State<'_, Estado>) -> Result<String, ErroDeComando> {
+    let numero = estado.proxima_janela.fetch_add(1, Ordering::SeqCst) + 1;
+    let rotulo = format!("janela-{numero}");
+    tauri::WebviewWindowBuilder::new(&app, &rotulo, tauri::WebviewUrl::App("index.html".into()))
+        .title("md Novel")
+        .inner_size(1200.0, 900.0)
+        .min_inner_size(720.0, 480.0)
+        .build()
+        .map_err(|erro| ErroDeComando {
+            codigo: "erro",
+            mensagem: format!("não consegui abrir outra janela do md Novel: {erro}"),
+        })?;
+    ligar_o_corretor(&app, &rotulo);
+    Ok(rotulo)
 }
 
 /// Cria o `estilo.yaml` do livro aberto, a pedido do autor (o botão do aviso
 /// da pasta sem estilo). A página não manda nada: nem caminho, nem conteúdo.
 #[tauri::command(async)]
-fn criar_estilo(estado: State<'_, Estado>) -> Result<LivroAberto, ErroDeComando> {
-    estado.sessao().criar_estilo()
+fn criar_estilo(janela: Window, estado: State<'_, Estado>) -> Result<LivroAberto, ErroDeComando> {
+    estado.sessao(&janela).criar_estilo()
 }
 
 /// O estilo do livro para o painel "Estilo" mostrar. Só lê.
 #[tauri::command(async)]
-fn estilo_para_editar(estado: State<'_, Estado>) -> Result<EstiloNoPainel, ErroDeComando> {
-    estado.sessao().estilo_para_editar()
+fn estilo_para_editar(
+    janela: Window,
+    estado: State<'_, Estado>,
+) -> Result<EstiloNoPainel, ErroDeComando> {
+    estado.sessao(&janela).estilo_para_editar()
 }
 
 /// Grava o estilo que o painel mostra. A página manda os valores dos campos,
@@ -78,33 +166,41 @@ fn estilo_para_editar(estado: State<'_, Estado>) -> Result<EstiloNoPainel, ErroD
 /// `estilo.yaml` é o Rust.
 #[tauri::command(async)]
 fn salvar_estilo(
+    janela: Window,
     painel: EstiloNoPainel,
     estado: State<'_, Estado>,
 ) -> Result<LivroAberto, ErroDeComando> {
-    estado.sessao().salvar_estilo(painel)
+    estado.sessao(&janela).salvar_estilo(painel)
 }
 
 /// Cria um capítulo vazio no livro aberto. A página manda o nome que o autor
 /// digitou, e só o nome: quem confere que ele não sai da pasta é o `workspace`.
 #[tauri::command(async)]
 fn criar_capitulo(
+    janela: Window,
     nome: String,
     estado: State<'_, Estado>,
 ) -> Result<CapituloCriado, ErroDeComando> {
-    estado.sessao().criar_capitulo(&nome)
+    estado.sessao(&janela).criar_capitulo(&nome)
 }
 
 /// A pasta de dados do app, onde fica a lista dos livros.
-fn pasta_de_dados(app: &AppHandle) -> Result<PathBuf, ErroDeComando> {
-    app.path().app_data_dir().map_err(|erro| ErroDeComando {
-        codigo: "erro",
-        mensagem: format!("não achei a pasta de dados do md Novel: {erro}"),
-    })
+fn pasta_de_dados(app: &AppHandle, modo: Modo) -> Result<PathBuf, ErroDeComando> {
+    app.path()
+        .app_data_dir()
+        .map(|dados| match modo {
+            Modo::Livro => dados,
+            Modo::Projeto => dados.join("projetos"),
+        })
+        .map_err(|erro| ErroDeComando {
+            codigo: "erro",
+            mensagem: format!("não achei a pasta de dados do md Novel: {erro}"),
+        })
 }
 
 /// O caminho que a página mandou, se ele está na lista dos livros lembrados.
-fn livro_lembrado(app: &AppHandle, pasta: &str) -> Result<PathBuf, ErroDeComando> {
-    memoria::lembrado(&pasta_de_dados(app)?, pasta).map_err(|mensagem| ErroDeComando {
+fn livro_lembrado(app: &AppHandle, pasta: &str, modo: Modo) -> Result<PathBuf, ErroDeComando> {
+    memoria::lembrado(&pasta_de_dados(app, modo)?, pasta).map_err(|mensagem| ErroDeComando {
         codigo: "erro",
         mensagem,
     })
@@ -113,9 +209,17 @@ fn livro_lembrado(app: &AppHandle, pasta: &str) -> Result<PathBuf, ErroDeComando
 /// Os livros já abertos, para o menu do nome do livro (ADR 0003, "Vários
 /// livros"). Livro cuja pasta sumiu fica de fora.
 #[tauri::command(async)]
-fn livros_lembrados(app: AppHandle, estado: State<'_, Estado>) -> Vec<LivroLembrado> {
-    let aberto = estado.sessao().pasta().map(Path::to_owned);
-    let livros = pasta_de_dados(&app)
+fn livros_lembrados(
+    janela: Window,
+    app: AppHandle,
+    estado: State<'_, Estado>,
+) -> Vec<LivroLembrado> {
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let aberto = estado.sessao(&janela).pasta().map(Path::to_owned);
+    let livros = pasta_de_dados(&app, estado.sessao(&janela).modo())
         .map(|dados| memoria::ler_livros(&dados))
         .unwrap_or_default();
     memoria::para_o_menu(&livros, aberto.as_deref())
@@ -125,13 +229,18 @@ fn livros_lembrados(app: AppHandle, estado: State<'_, Estado>) -> Vec<LivroLembr
 /// só um que está nela vale: caminho novo vem só do seletor do sistema.
 #[tauri::command(async)]
 fn abrir_livro_lembrado(
+    janela: Window,
     pasta: String,
     app: AppHandle,
     estado: State<'_, Estado>,
 ) -> Result<LivroAberto, ErroDeComando> {
-    let caminho = livro_lembrado(&app, &pasta)?;
-    let livro = estado.sessao().abrir_pasta(&caminho)?;
-    lembrar(&app, Path::new(&livro.pasta));
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let caminho = livro_lembrado(&app, &pasta, estado.sessao(&janela).modo())?;
+    let livro = estado.sessao(&janela).abrir_pasta(&caminho)?;
+    lembrar(&app, Path::new(&livro.pasta), livro.modo);
     Ok(livro)
 }
 
@@ -139,12 +248,17 @@ fn abrir_livro_lembrado(
 /// O livro aberto não sai: o menu sempre mostra onde o autor está.
 #[tauri::command(async)]
 fn esquecer_livro(
+    janela: Window,
     pasta: String,
     app: AppHandle,
     estado: State<'_, Estado>,
 ) -> Result<Vec<LivroLembrado>, ErroDeComando> {
-    let aberto = estado.sessao().pasta().map(Path::to_owned);
-    let dados = pasta_de_dados(&app)?;
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let aberto = estado.sessao(&janela).pasta().map(Path::to_owned);
+    let dados = pasta_de_dados(&app, estado.sessao(&janela).modo())?;
     memoria::tirar_da_lista(&dados, &pasta, aberto.as_deref()).map_err(|mensagem| {
         ErroDeComando {
             codigo: "erro",
@@ -161,12 +275,17 @@ fn esquecer_livro(
 /// mesmo lugar; o que a página lembra, ela troca com o `antes` devolvido.
 #[tauri::command(async)]
 fn renomear_livro(
+    janela: Window,
     nome: String,
     app: AppHandle,
     estado: State<'_, Estado>,
 ) -> Result<LivroRenomeado, ErroDeComando> {
-    let renomeado = estado.sessao().renomear_livro(&nome)?;
-    if let Ok(dados) = app.path().app_data_dir() {
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let renomeado = estado.sessao(&janela).renomear_livro(&nome)?;
+    if let Ok(dados) = pasta_de_dados(&app, renomeado.livro.modo) {
         let trocado = memoria::trocar(
             &dados,
             Path::new(&renomeado.antes),
@@ -183,11 +302,12 @@ fn renomear_livro(
 /// que vem da lista, e o novo, que o autor digitou e o `workspace` confere.
 #[tauri::command(async)]
 fn renomear_capitulo(
+    janela: Window,
     atual: String,
     novo: String,
     estado: State<'_, Estado>,
 ) -> Result<CapituloCriado, ErroDeComando> {
-    estado.sessao().renomear_capitulo(&atual, &novo)
+    estado.sessao(&janela).renomear_capitulo(&atual, &novo)
 }
 
 /// Procura um termo em todos os capítulos do livro aberto (ADR 0003,
@@ -196,10 +316,11 @@ fn renomear_capitulo(
 /// a leitura roda com ela livre, e quem quer salvar não espera a busca.
 #[tauri::command(async)]
 fn buscar_no_livro(
+    janela: Window,
     termo: String,
     estado: State<'_, Estado>,
 ) -> Result<BuscaNoLivro, ErroDeComando> {
-    let livro = estado.sessao().livro_para_buscar()?;
+    let livro = estado.sessao(&janela).livro_para_buscar()?;
     Sessao::buscar(&livro, &termo)
 }
 
@@ -208,16 +329,21 @@ fn buscar_no_livro(
 /// que abre na pasta de cima do livro aberto. `None` se ele cancelou.
 #[tauri::command(async)]
 fn criar_livro(
+    janela: Window,
     nome: String,
     app: AppHandle,
     estado: State<'_, Estado>,
 ) -> Result<Option<LivroAberto>, ErroDeComando> {
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let nome = workspace::nome_de_livro(&nome)?;
     let onde = match onde_criar_de_teste() {
         Some(onde) => onde,
         None => {
             let de_cima = estado
-                .sessao()
+                .sessao(&janela)
                 .pasta()
                 .and_then(Path::parent)
                 .map(Path::to_owned);
@@ -237,8 +363,8 @@ fn criar_livro(
             })?
         }
     };
-    let livro = estado.sessao().criar_livro(&onde, &nome)?;
-    lembrar(&app, Path::new(&livro.pasta));
+    let livro = estado.sessao(&janela).criar_livro(&onde, &nome)?;
+    lembrar(&app, Path::new(&livro.pasta), livro.modo);
     Ok(Some(livro))
 }
 
@@ -285,9 +411,14 @@ fn alternar_tela_cheia(janela: Window) -> Result<bool, ErroDeComando> {
 /// `async` aqui tira o comando da thread principal, que o diálogo bloquearia.
 #[tauri::command(async)]
 fn escolher_pasta(
+    janela: Window,
     app: AppHandle,
     estado: State<'_, Estado>,
 ) -> Result<Option<LivroAberto>, ErroDeComando> {
+    let _historico = estado
+        .historico
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let Some(escolhida) = app.dialog().file().blocking_pick_folder() else {
         return Ok(None);
     };
@@ -295,8 +426,8 @@ fn escolher_pasta(
         codigo: "erro",
         mensagem: format!("a pasta escolhida não é um caminho deste computador: {erro}"),
     })?;
-    let livro = estado.sessao().abrir_pasta(&pasta)?;
-    lembrar(&app, Path::new(&livro.pasta));
+    let livro = estado.sessao(&janela).abrir_pasta(&pasta)?;
+    lembrar(&app, Path::new(&livro.pasta), livro.modo);
     Ok(Some(livro))
 }
 
@@ -315,10 +446,10 @@ fn lingua_do_corretor() -> String {
 /// Liga a correção ortográfica do WebKitGTK na língua do app e guarda o que
 /// ele carregou. Sem isto o `spellcheck` da página não faz nada no Linux.
 #[cfg(target_os = "linux")]
-fn ligar_o_corretor(app: &AppHandle) {
+fn ligar_o_corretor(app: &AppHandle, rotulo: &str) {
     use webkit2gtk::{WebContextExt, WebViewExt};
 
-    let Some(janela) = app.get_webview_window("main") else {
+    let Some(janela) = app.get_webview_window(rotulo) else {
         return;
     };
     let lingua = lingua_do_corretor();
@@ -349,7 +480,7 @@ fn ligar_o_corretor(app: &AppHandle) {
 
 /// No Mac o WebView do sistema já corrige, com o dicionário do sistema.
 #[cfg(not(target_os = "linux"))]
-fn ligar_o_corretor(_app: &AppHandle) {}
+fn ligar_o_corretor(_app: &AppHandle, _rotulo: &str) {}
 
 /// O que o corretor carregou, para a página avisar se falta o dicionário.
 #[tauri::command]
@@ -364,8 +495,8 @@ fn estado_do_corretor(estado: State<'_, Estado>) -> EstadoDoCorretor {
 /// Põe o livro aberto no alto da lista dos lembrados, para o menu e para a
 /// próxima abertura do app.
 /// Não conseguir guardar não atrapalha o trabalho: só fica o aviso no terminal.
-fn lembrar(app: &AppHandle, pasta: &Path) {
-    let Ok(dados) = app.path().app_data_dir() else {
+fn lembrar(app: &AppHandle, pasta: &Path, modo: Modo) {
+    let Ok(dados) = pasta_de_dados(app, modo) else {
         return;
     };
     if let Err(erro) = memoria::lembrar(&dados, pasta) {
@@ -377,6 +508,9 @@ fn lembrar(app: &AppHandle, pasta: &Path) {
 /// sem ela, o último que o autor abriu. Se o último sumiu (pasta apagada,
 /// disco fora), o app abre sem livro, como na primeira vez.
 fn abrir_o_livro_inicial(app: &AppHandle) {
+    let Some(janela) = app.get_webview_window("main") else {
+        return;
+    };
     let pedida = std::env::args_os().nth(1).map(PathBuf::from);
     let lembrada = || {
         let dados = app.path().app_data_dir().ok()?;
@@ -386,9 +520,12 @@ fn abrir_o_livro_inicial(app: &AppHandle) {
     let Some(pasta) = pedida.or_else(lembrada) else {
         return;
     };
-    let aberto = app.state::<Estado>().sessao().abrir_pasta(&pasta);
+    let aberto = app
+        .state::<Estado>()
+        .sessao(&janela.as_ref().window())
+        .abrir_pasta(&pasta);
     match aberto {
-        Ok(livro) => lembrar(app, Path::new(&livro.pasta)),
+        Ok(livro) => lembrar(app, Path::new(&livro.pasta), livro.modo),
         Err(erro) => {
             if foi_pedida {
                 eprintln!("erro: {}", erro.mensagem);
@@ -402,10 +539,11 @@ fn abrir_o_livro_inicial(app: &AppHandle) {
 /// para tirar o plano: o Pandoc roda com ela livre.
 #[tauri::command(async)]
 fn exportar_livro(
+    janela: Window,
     app: AppHandle,
     estado: State<'_, Estado>,
 ) -> Result<Option<ExportacaoFeita>, ErroDeComando> {
-    let plano = estado.sessao().plano_de_exportacao()?;
+    let plano = estado.sessao(&janela).plano_de_exportacao()?;
     let destino = match destino_de_teste() {
         Some(destino) => destino,
         None => {
@@ -440,18 +578,23 @@ fn destino_de_teste() -> Option<PathBuf> {
 }
 
 #[tauri::command]
-fn abrir_capitulo(nome: String, estado: State<'_, Estado>) -> Result<String, ErroDeComando> {
-    estado.sessao().abrir_capitulo(&nome)
+fn abrir_capitulo(
+    janela: Window,
+    nome: String,
+    estado: State<'_, Estado>,
+) -> Result<String, ErroDeComando> {
+    estado.sessao(&janela).abrir_capitulo(&nome)
 }
 
 /// Devolve `true` se gravou e `false` se o texto já era o do disco.
 #[tauri::command]
 fn salvar_capitulo(
+    janela: Window,
     nome: String,
     texto: String,
     estado: State<'_, Estado>,
 ) -> Result<bool, ErroDeComando> {
-    let gravacao = estado.sessao().salvar_capitulo(&nome, &texto)?;
+    let gravacao = estado.sessao(&janela).salvar_capitulo(&nome, &texto)?;
     Ok(gravacao == Gravacao::Gravado)
 }
 
@@ -464,6 +607,7 @@ fn registrar(linha: String) {
 /// O que a interface faz sozinha no teste funcional (`app/teste_funcional.py`).
 #[derive(Serialize)]
 struct RoteiroDeTeste {
+    projetos: bool,
     /// Texto digitado no fim do primeiro capítulo.
     digitar: String,
     /// Pedir para fechar a janela logo depois de digitar.
@@ -507,6 +651,7 @@ fn roteiro_de_teste() -> Option<RoteiroDeTeste> {
         return None;
     }
     Some(RoteiroDeTeste {
+        projetos: std::env::var_os("MD_NOVEL_TESTE_PROJETOS").is_some(),
         digitar: std::env::var("MD_NOVEL_TESTE_DIGITAR").ok()?,
         fechar: std::env::var_os("MD_NOVEL_TESTE_FECHAR").is_some(),
         exportar: std::env::var_os("MD_NOVEL_TESTE_EXPORTAR").is_some(),
@@ -544,10 +689,15 @@ fn teste_pedir_para_fechar(janela: Window) -> Result<(), ErroDeComando> {
     })
 }
 
+/// Observa janelas reais no teste funcional, sem dar à página acesso a outras sessões.
+#[tauri::command]
+fn teste_quantidade_janelas(app: AppHandle) -> Option<usize> {
+    cfg!(debug_assertions).then(|| app.webview_windows().len())
+}
+
 /// Fecha a janela de vez. A página chama depois de salvar o que faltava.
 #[tauri::command]
-fn fechar_janela(janela: Window, estado: State<'_, Estado>) -> Result<(), ErroDeComando> {
-    estado.fechamento_pedido.store(false, Ordering::SeqCst);
+fn fechar_janela(janela: Window) -> Result<(), ErroDeComando> {
     janela.destroy().map_err(|erro| ErroDeComando {
         codigo: "erro",
         mensagem: format!("a janela não fechou: {erro}"),
@@ -558,18 +708,31 @@ fn fechar_janela(janela: Window, estado: State<'_, Estado>) -> Result<(), ErroDe
 /// avisada para salvar e fechar por `fechar_janela`. Se ele pedir de novo
 /// (a página travou, ou há um conflito que ele decidiu abandonar), fecha.
 fn ao_pedir_para_fechar(janela: &Window, evento: &WindowEvent) {
+    if matches!(evento, WindowEvent::Destroyed) {
+        janela
+            .state::<Estado>()
+            .janelas
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remover(janela.label());
+    }
     let WindowEvent::CloseRequested { api, .. } = evento else {
         return;
     };
     let ja_pedido = janela
         .state::<Estado>()
-        .fechamento_pedido
-        .swap(true, Ordering::SeqCst);
+        .janelas
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pedir_fechamento(janela.label());
     if ja_pedido {
         return;
     }
     // Se a página não puder ser avisada, não há quem salve: fecha.
-    if janela.emit("pedido-de-fechar", ()).is_ok() {
+    if janela
+        .emit_to(janela.label(), "pedido-de-fechar", ())
+        .is_ok()
+    {
         api.prevent_close();
     }
 }
@@ -581,11 +744,16 @@ fn main() {
         // Antes de a página carregar: quando ela pedir o livro, ele já está aberto.
         .setup(|app| {
             abrir_o_livro_inicial(app.handle());
-            ligar_o_corretor(app.handle());
+            ligar_o_corretor(app.handle(), "main");
             Ok(())
         })
         .on_window_event(ao_pedir_para_fechar)
         .invoke_handler(tauri::generate_handler![
+            modo_atual,
+            mudar_modo,
+            nova_janela,
+            fechar_capitulo,
+            criar_documento,
             livro_atual,
             escolher_pasta,
             criar_estilo,
@@ -607,6 +775,7 @@ fn main() {
             exportar_livro,
             registrar,
             roteiro_de_teste,
+            teste_quantidade_janelas,
             teste_pedir_para_fechar,
             fechar_janela
         ])

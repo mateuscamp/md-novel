@@ -8,7 +8,10 @@
   <body>
     <aside id="lateral">
       <header id="livro">
-        <p class="rotulo">Livro</p>
+        <div id="modos" role="group" aria-label="Organização da pasta">
+          <button type="button" id="modo-livro" aria-pressed="true">Livro</button>
+          <button type="button" id="modo-projeto" aria-pressed="false">Projeto</button>
+        </div>
         <div id="cabeca-do-livro">
           <h1 id="nome-do-livro">md Novel</h1>
           <button id="abrir-busca" type="button" title="Buscar no livro inteiro (Ctrl+Shift+F)" aria-label="Buscar no livro inteiro" aria-pressed="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.25" /><path d="M10.25 10.25L13.5 13.5" /></svg></button>
@@ -37,9 +40,12 @@
         <ol id="achados" aria-label="Achados da busca no livro" hidden></ol>
       </nav>
       <footer>
+        <select id="pasta-do-documento" aria-label="Pasta para o documento novo" title="Onde criar o documento novo" hidden></select>
         <input id="nome-do-capitulo-novo" type="text" placeholder="nome, como 03-a-casa" aria-label="Nome do capítulo novo" title="Enter cria o capítulo; Esc desiste" hidden />
         <button id="novo-capitulo" type="button" title="Cria um capítulo vazio (um arquivo .md) na pasta do livro" hidden>Novo capítulo…</button>
         <button id="abrir-pasta" type="button">Abrir pasta…</button>
+        <button id="atualizar-pasta" type="button" title="Reler a lista de arquivos e pastas">Atualizar lista</button>
+        <button id="nova-janela" type="button" title="Abrir outra janela para usar ao lado desta (Ctrl+Shift+N)">Nova janela</button>
       </footer>
     </aside>
     <main>
@@ -58,6 +64,7 @@
           <button id="salvar" type="button" disabled>Salvar</button>
         </div>
       </header>
+      <div id="abas" role="tablist" aria-label="Documentos abertos" hidden></div>
       <div id="avisos"></div>
       <div id="mesa">
         <div id="vazio">

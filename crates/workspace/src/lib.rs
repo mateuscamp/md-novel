@@ -7,6 +7,7 @@
 mod busca;
 mod erro;
 mod livro;
+mod projeto;
 mod saida;
 mod texto;
 

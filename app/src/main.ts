@@ -2,7 +2,12 @@
 // status. Quem lê e grava é o Rust; aqui só se pede e se mostra.
 
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { undo, redo } from "@codemirror/commands";
+import { Abas, arvoreVisivel, rotuloDaAba } from "./abas.ts";
+import { Navegacao } from "./navegacao.ts";
 import { type Achado, achadoAindaVale, resumoDosAchados, termoDaSelecao } from "./achados.ts";
 import { nomeParaEditar, sugestaoDeNome, teclaDeRenomear } from "./capitulo.ts";
 import {
@@ -68,6 +73,8 @@ import { contarCaracteres, contarPalavras } from "./texto.ts";
 import { ofertaDeConversao } from "./tipografia.ts";
 
 interface LivroAberto {
+  modo: "livro" | "projeto";
+  pastas: string[];
   pasta: string;
   nome: string;
   capitulos: CapituloNaLista[];
@@ -173,6 +180,13 @@ document.adoptedStyleSheets = [...document.adoptedStyleSheets, cssDoLivro];
 /** A lista do livro. O capítulo aberto vale pelo texto que está na tela. */
 let capitulos: CapituloNaLista[] = [];
 let capituloAtual: string | null = null;
+let modo: "livro" | "projeto" = "livro";
+let pastas: string[] = [];
+let pastaSelecionada = "";
+const pastasAbertas = new Set<string>();
+const abas = new Abas<EditorState>();
+const barraDeAbas = elemento("abas");
+let abrindoCapitulo = false;
 /** O aviso do problema de gravação em curso: um só, trocado a cada mudança. */
 let avisoDeGravacao: HTMLElement | null = null;
 /** Os avisos da última exportação, trocados a cada nova. */
@@ -202,6 +216,11 @@ const editor = criarEditor(folha, {
   maquinaDeEscrever: () => maquinaLigada(),
   tipografia: () => tipografiaLigada(),
 });
+const navegacao = new Navegacao(ocupada => {
+  editor.disponivel(!ocupada);
+  if (!ocupada && capituloAtual !== null && !campoDeTextoComFoco()) editor.focar();
+});
+const navegar = (tarefa: () => Promise<void>) => navegacao.executar(tarefa);
 
 // ---- Contagem de palavras: lateral, barra do capítulo e barra de status ----
 
@@ -223,7 +242,7 @@ function botaoDoCapitulo(nome: string): HTMLButtonElement | undefined {
 function desenharItem(botao: HTMLButtonElement, capitulo: CapituloNaLista): void {
   const [titulo, palavras, arquivo] = botao.children;
   if (!titulo || !palavras || !arquivo) return;
-  titulo.textContent = nomeDeExibicao(capitulo);
+  titulo.textContent = modo === "projeto" ? capitulo.nome.split("/").at(-1)!.replace(/\.md$/i, "") : nomeDeExibicao(capitulo);
   palavras.textContent = capitulo.palavras === null ? "—" : numero(capitulo.palavras);
   // O nome do arquivo só aparece embaixo quando em cima está o título.
   arquivo.textContent = capitulo.titulo === null ? "" : capitulo.nome;
@@ -234,11 +253,33 @@ function desenharItem(botao: HTMLButtonElement, capitulo: CapituloNaLista): void
 }
 
 function desenharLista(): void {
+  const nos = modo === "projeto"
+    ? arvoreVisivel(capitulos.map(c => c.nome), pastas, pastasAbertas)
+    : capitulos.map(c => ({ caminho: c.nome, pasta: false, profundidade: 0 }));
+  const porNome = new Map(capitulos.map(capitulo => [capitulo.nome, capitulo]));
   listaDeCapitulos.replaceChildren(
-    ...capitulos.map((capitulo) => {
+    ...nos.map((no) => {
       const item = document.createElement("li");
       const botao = document.createElement("button");
       botao.type = "button";
+      botao.style.paddingInlineStart = `${12 + no.profundidade * 16}px`;
+      if (no.pasta) {
+        botao.className = "pasta";
+        botao.dataset.pasta = no.caminho;
+        botao.setAttribute("aria-expanded", String(pastasAbertas.has(no.caminho)));
+        botao.textContent = `${pastasAbertas.has(no.caminho) ? "▾" : "▸"} ${no.caminho.split("/").at(-1)}`;
+        botao.title = no.caminho;
+        botao.addEventListener("click", () => {
+          pastaSelecionada = no.caminho;
+          if (pastasAbertas.has(no.caminho)) pastasAbertas.delete(no.caminho);
+          else pastasAbertas.add(no.caminho);
+          desenharLista();
+          atualizarDestinoDoDocumento();
+        });
+        item.append(botao);
+        return item;
+      }
+      const capitulo = porNome.get(no.caminho)!;
       botao.dataset.nome = capitulo.nome;
       for (const classe of ["titulo", "palavras", "arquivo"]) {
         const parte = document.createElement("span");
@@ -250,7 +291,7 @@ function desenharLista(): void {
       // O segundo clique de um duplo clique não reabre: o duplo clique é o
       // de renomear.
       botao.addEventListener("click", (evento) => {
-        if (evento.detail < 2) void abrirCapitulo(capitulo.nome);
+        if (evento.detail < 2) void navegar(() => abrirCapitulo(capitulo.nome));
       });
       botao.addEventListener("dblclick", () => editarNomeDoCapitulo(capitulo.nome));
       botao.addEventListener("keydown", (evento) => {
@@ -275,9 +316,9 @@ function mostrarContagem(): void {
   resumoDoLivro.textContent =
     capitulos.length === 0
       ? ""
-      : `${numero(capitulos.length)} ${capitulos.length === 1 ? "capítulo" : "capítulos"} · ${rotuloDePalavras(total)}`;
+      : `${numero(capitulos.length)} ${modo === "projeto" ? (capitulos.length === 1 ? "documento" : "documentos") : (capitulos.length === 1 ? "capítulo" : "capítulos")} · ${rotuloDePalavras(total)}`;
   palavrasDoLivro.textContent =
-    capitulos.length === 0 ? "" : `Livro: ${rotuloDeContagem(total, totalCaracteres)}`;
+    capitulos.length === 0 ? "" : `${modo === "livro" ? "Livro" : "Projeto"}: ${rotuloDeContagem(total, totalCaracteres)}`;
   mostrarHoje(total);
   if (aberto === undefined) {
     nomeDoCapitulo.textContent = "";
@@ -287,7 +328,7 @@ function mostrarContagem(): void {
   }
   nomeDoCapitulo.textContent = nomeDeExibicao(aberto);
   arquivoDoCapitulo.textContent = aberto.titulo === null ? "" : aberto.nome;
-  palavrasDoCapitulo.textContent = `Capítulo: ${rotuloDeContagem(aberto.palavras, aberto.caracteres)}`;
+  palavrasDoCapitulo.textContent = `${modo === "livro" ? "Capítulo" : "Documento"}: ${rotuloDeContagem(aberto.palavras, aberto.caracteres)}`;
   const botao = botaoDoCapitulo(aberto.nome);
   if (botao) desenharItem(botao, aberto);
 }
@@ -371,7 +412,7 @@ function mostrarEstadoDaGravacao(novo: Estado): void {
       const nome = capituloAtual;
       avisoDeGravacao = avisarDaGravacao(novo.mensagem, {
         rotulo: "Recarregar do disco (descarta o que foi digitado aqui)",
-        fazer: () => (nome === null ? undefined : void abrirCapitulo(nome, true)),
+        fazer: () => (nome === null ? undefined : void navegar(() => abrirCapitulo(nome, true))),
       });
       registrar(`não salvo: mudou por fora`);
       break;
@@ -386,7 +427,7 @@ function mostrarEstadoDaGravacao(novo: Estado): void {
 
 /** Um campo de texto da moldura (não o editor) está com o foco. */
 function campoDeTextoComFoco(): boolean {
-  return document.activeElement instanceof HTMLInputElement;
+  return document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLSelectElement;
 }
 
 /** O que dizer quando sobrou texto fora do disco e o autor quer sair dele. */
@@ -394,6 +435,7 @@ const TEXTO_NAO_SALVO =
   "Este capítulo tem texto que não foi salvo. Resolva o aviso acima antes de sair dele, para não perder o que digitou.";
 
 async function abrirCapitulo(nome: string, descartarMudancas = false): Promise<void> {
+  if (abrindoCapitulo) return;
   // Clicar no capítulo que já está na tela não o relê: o cursor fica onde está.
   if (nome === capituloAtual && !descartarMudancas) {
     if (!campoDeTextoComFoco()) editor.focar();
@@ -402,33 +444,101 @@ async function abrirCapitulo(nome: string, descartarMudancas = false): Promise<v
   // Trocar de capítulo espera a gravação em curso e salva o que falta. Se
   // sobrou texto fora do disco, fica onde está, a menos que o autor tenha
   // pedido para descartar.
-  const salvo = await gravador.salvarAgora();
-  if (!salvo && !descartarMudancas) {
-    if (capituloAtual !== nome) avisoDeGravacao ??= avisarDaGravacao(TEXTO_NAO_SALVO);
-    return;
-  }
+  abrindoCapitulo = true;
   try {
-    const texto = await invoke<string>("abrir_capitulo", { nome });
-    capituloAtual = nome;
-    editor.definirTexto(texto);
-    gravador.abrir(nome);
-    for (const botao of listaDeCapitulos.querySelectorAll("button")) {
-      botao.setAttribute("aria-current", String(botao.dataset.nome === nome));
+    const salvo = await gravador.salvarAgora();
+    if (!salvo && !descartarMudancas) {
+      if (capituloAtual !== nome) avisoDeGravacao ??= avisarDaGravacao(TEXTO_NAO_SALVO);
+      return;
     }
+    try {
+      if (capituloAtual !== null && !descartarMudancas) abas.estados.set(capituloAtual, editor.view.state);
+      const texto = await invoke<string>("abrir_capitulo", { nome });
+      const anterior = abas.estados.get(nome);
+      capituloAtual = nome;
+      if (!descartarMudancas && anterior?.doc.toString() === texto) {
+        editor.view.setState(anterior);
+        editor.view.dispatch({ effects: EditorView.scrollIntoView(anterior.selection.main.head) });
+      } else editor.definirTexto(texto);
+      abas.abrir(nome, editor.view.state);
+      desenharAbas();
+      pastaSelecionada = nome.includes("/") ? nome.slice(0, nome.lastIndexOf("/")) : "";
+      const partes = pastaSelecionada.split("/").filter(Boolean);
+      partes.forEach((_, i) => pastasAbertas.add(partes.slice(0, i + 1).join("/")));
+      atualizarDestinoDoDocumento();
+      if (modo === "projeto") desenharLista();
+      gravador.abrir(nome);
+      for (const botao of listaDeCapitulos.querySelectorAll("button")) {
+        botao.setAttribute("aria-current", String(botao.dataset.nome === nome));
+      }
+      mostrarContagem();
+      mostrarSelecao();
+      vazio.hidden = true;
+      folha.hidden = false;
+      // O autor pode ter aberto um campo (o de renomear) enquanto o capítulo
+      // carregava: o foco fica com ele.
+      if (!campoDeTextoComFoco()) editor.focar();
+      registrar(`capítulo: ${nome}, ${editor.view.state.doc.lines} linhas`);
+      botaoDeConverter.disabled = false;
+      oferecerConversao();
+      guardarOnde();
+    } catch (motivo) {
+      avisar(comoErro(motivo).mensagem, "erro");
+    }
+  } finally {
+    abrindoCapitulo = false;
+  }
+}
+
+function desenharAbas(): void {
+  barraDeAbas.hidden = abas.estados.size === 0;
+  barraDeAbas.replaceChildren(...[...abas.estados.keys()].map(nome => {
+    const aba = document.createElement("div");
+    aba.className = "aba";
+    aba.setAttribute("role", "tab");
+    aba.setAttribute("aria-selected", String(nome === capituloAtual));
+    aba.title = nome;
+    const abrir = document.createElement("button");
+    abrir.type = "button"; abrir.className = "abrir-aba";
+    abrir.textContent = rotuloDaAba(nome, [...abas.estados.keys()]);
+    abrir.addEventListener("click", () => void navegar(() => abrirCapitulo(nome)));
+    const fechar = document.createElement("button");
+    fechar.type = "button"; fechar.className = "fechar-aba"; fechar.textContent = "×";
+    fechar.setAttribute("aria-label", `Fechar ${nome}`);
+    fechar.addEventListener("click", () => void navegar(() => fecharAba(nome)));
+    aba.append(abrir, fechar);
+    return aba;
+  }));
+}
+
+async function fecharAba(nome: string): Promise<void> {
+  if (abrindoCapitulo || !(await gravador.salvarAgora())) return;
+  const eraAtiva = nome === capituloAtual;
+  const proxima = abas.fechar(nome);
+  await invoke("fechar_capitulo", { nome });
+  if (eraAtiva) {
+    capituloAtual = null;
+    gravador.fechar();
+    editor.definirTexto("");
+    folha.hidden = true;
+    vazio.hidden = false;
+    textoDoVazio.textContent = "Escolha um documento na lateral.";
+    botaoDeConverter.disabled = true;
     mostrarContagem();
     mostrarSelecao();
-    vazio.hidden = true;
-    folha.hidden = false;
-    // O autor pode ter aberto um campo (o de renomear) enquanto o capítulo
-    // carregava: o foco fica com ele.
-    if (!campoDeTextoComFoco()) editor.focar();
-    registrar(`capítulo: ${nome}, ${editor.view.state.doc.lines} linhas`);
-    botaoDeConverter.disabled = false;
-    oferecerConversao();
-    guardarOnde();
-  } catch (motivo) {
-    avisar(comoErro(motivo).mensagem, "erro");
+    desenharLista();
+    if (proxima !== null) await abrirCapitulo(proxima);
   }
+  desenharAbas();
+}
+
+function atualizarDestinoDoDocumento(): void {
+  const destino = elemento<HTMLSelectElement>("pasta-do-documento");
+  destino.hidden = modo !== "projeto" || pastaDoLivro === null;
+  destino.replaceChildren(new Option("Raiz do projeto", ""), ...pastas.map(pasta => new Option(pasta, pasta)));
+  destino.value = pastas.includes(pastaSelecionada) ? pastaSelecionada : "";
+  botaoNovoCapitulo.textContent = modo === "livro" ? "Novo capítulo…" : "Novo documento…";
+  botaoNovoCapitulo.title = modo === "livro" ? "Criar capítulo na pasta do livro" : `Criar documento em ${pastaSelecionada || "raiz do projeto"}`;
 }
 
 /** Exporta o livro inteiro para .docx. O Rust lê os capítulos do disco,
@@ -549,7 +659,7 @@ let meta = lerMeta(guardado(CHAVE_DA_META));
 let hoje: { dia: string; base: number } | null = null;
 
 function mostrarHoje(total: number): void {
-  if (pastaDoLivro === null || capitulos.length === 0) {
+  if (modo === "projeto" || pastaDoLivro === null || capitulos.length === 0) {
     botaoDeHoje.hidden = true;
     return;
   }
@@ -824,7 +934,7 @@ async function criarCapitulo(nome: string): Promise<void> {
       avisoDeGravacao ??= avisarDaGravacao(TEXTO_NAO_SALVO);
       return;
     }
-    const criado = await invoke<{ nome: string; livro: LivroAberto }>("criar_capitulo", { nome });
+    const criado = await invoke<{ nome: string; livro: LivroAberto }>(modo === "projeto" ? "criar_documento" : "criar_capitulo", { nome, pasta: pastaSelecionada });
     fecharCampoDoCapituloNovo();
     capitulos = criado.livro.capitulos;
     desenharLista();
@@ -851,7 +961,7 @@ campoDoCapituloNovo.addEventListener("keydown", (evento) => {
     fecharCampoDoCapituloNovo();
     editor.focar();
   } else if (evento.key === "Enter") {
-    void criarCapitulo(campoDoCapituloNovo.value);
+    void navegar(() => criarCapitulo(campoDoCapituloNovo.value));
   }
 });
 
@@ -865,7 +975,7 @@ function editarNomeDoCapitulo(nome: string): void {
   if (botao === undefined || botao.hidden) return;
   const campo = document.createElement("input");
   campo.type = "text";
-  campo.value = nomeParaEditar(nome);
+  campo.value = nomeParaEditar(nome.split("/").at(-1)!);
   campo.setAttribute("aria-label", `Nome novo do arquivo ${nome}`);
   campo.title = "Enter renomeia o arquivo do capítulo; Esc desiste. O .md entra sozinho";
   let aberto = true;
@@ -883,7 +993,7 @@ function editarNomeDoCapitulo(nome: string): void {
       fechar();
       botao.focus();
     } else if (evento.key === "Enter") {
-      void renomearCapitulo(nome, campo.value, fechar);
+      void navegar(() => renomearCapitulo(nome, campo.value, fechar));
     }
   });
   botao.hidden = true;
@@ -907,6 +1017,8 @@ async function renomearCapitulo(atual: string, novo: string, fecharCampo: () => 
     const posicao = editor.posicao();
     const renomeado = await invoke<{ nome: string; livro: LivroAberto }>("renomear_capitulo", { atual, novo });
     fecharCampo();
+    abas.renomear(atual, renomeado.nome);
+    desenharAbas();
     capitulos = renomeado.livro.capitulos;
     desenharLista();
     if (eraOAberto) {
@@ -961,7 +1073,7 @@ function desenharLivros(livros: LivroLembrado[]): void {
       onde.className = "onde";
       onde.textContent = livro.onde;
       botao.append(nome, onde);
-      botao.addEventListener("click", () => void abrirLivroLembrado(livro));
+      botao.addEventListener("click", () => void navegar(() => abrirLivroLembrado(livro)));
       item.append(botao);
       // O livro aberto não sai da lista: o menu sempre mostra onde o autor está.
       if (!livro.aberto) {
@@ -1006,6 +1118,8 @@ function alternarMenuDeLivros(): void {
 /** Antes de sair do livro: o que está digitado vai para o disco, e o lugar
  *  do cursor fica guardado. `false` se sobrou texto fora do disco. */
 async function salvarAntesDeSairDoLivro(): Promise<boolean> {
+  gravarEstiloAgendado();
+  await gravacaoDoEstilo;
   if (!(await gravador.salvarAgora())) {
     avisoDeGravacao ??= avisarDaGravacao(TEXTO_NAO_SALVO);
     return false;
@@ -1104,7 +1218,7 @@ elemento("novo-livro").addEventListener("click", () => pedirNomeDoLivro("novo"))
 botaoRenomearLivro.addEventListener("click", () => pedirNomeDoLivro("renomear"));
 elemento("abrir-outra-pasta").addEventListener("click", () => {
   fecharMenuDeLivros();
-  void escolherPasta();
+  void navegar(escolherPasta);
 });
 menuDeLivros.addEventListener("keydown", (evento) => {
   if (evento.key !== "Escape") return;
@@ -1128,7 +1242,7 @@ campoDoLivro.addEventListener("keydown", (evento) => {
     fecharCampoDoLivro();
     editor.focar();
   } else if (evento.key === "Enter") {
-    void confirmarNomeDoLivro();
+    void navegar(confirmarNomeDoLivro);
   }
 });
 
@@ -1179,7 +1293,7 @@ function desenharAchados(busca: BuscaNoLivro): void {
           const marca = document.createElement("mark");
           marca.textContent = achado.trecho;
           botao.append(achado.antes, marca, achado.depois);
-          botao.addEventListener("click", () => void abrirAchado(capitulo.nome, achado, botao));
+          botao.addEventListener("click", () => void navegar(() => abrirAchado(capitulo.nome, achado, botao)));
           linha.append(botao);
           return linha;
         }),
@@ -1317,6 +1431,15 @@ async function criarEstilo(): Promise<void> {
 }
 
 async function mostrarLivro(livro: LivroAberto): Promise<void> {
+  gravador.fechar();
+  abas.limpar();
+  desenharAbas();
+  pastaDoLivro = livro.pasta;
+  definirModo(livro.modo);
+  pastas = livro.pastas;
+  pastasAbertas.clear();
+  pastaSelecionada = "";
+  atualizarDestinoDoDocumento();
   capituloAtual = null;
   capitulos = livro.capitulos;
   pastaDoLivro = livro.pasta;
@@ -1338,7 +1461,7 @@ async function mostrarLivro(livro: LivroAberto): Promise<void> {
   avisoDeGravacao = null;
   avisosDaExportacao = [];
   avisoSemEstilo = null;
-  botaoExportar.disabled = false;
+  botaoExportar.disabled = modo === "projeto";
   livro.avisos.forEach((aviso) => avisar(aviso));
   const corretor = await estadoDoCorretor;
   if (corretor.aviso !== null && !avisoDoCorretorMostrado) {
@@ -1360,7 +1483,7 @@ async function mostrarLivro(livro: LivroAberto): Promise<void> {
   if (primeiro === undefined) {
     folha.hidden = true;
     vazio.hidden = false;
-    textoDoVazio.textContent = "Esta pasta ainda não tem capítulos (.md).";
+    textoDoVazio.textContent = modo === "livro" ? "Esta pasta ainda não tem capítulos (.md)." : "Este projeto ainda não tem documentos Markdown (.md).";
     // O "Salvo às…" era do capítulo do livro anterior.
     estado.textContent = "";
     return;
@@ -1453,6 +1576,7 @@ async function diagnosticar(): Promise<void> {
     if (roteiro.livros) await roteiroDosLivros();
     if (roteiro.busca) await roteiroDaBusca();
     if (roteiro.rolagem) await roteiroDaRolagem();
+    if (roteiro.projetos) await roteiroDosProjetos();
     if (roteiro.conforto) await roteiroDoConforto();
     if (roteiro.exportar) await exportar();
     if (roteiro.fechar) {
@@ -1485,6 +1609,72 @@ async function diagnosticar(): Promise<void> {
     // De volta ao começo do capítulo, que é o que a captura do teste mostra.
     editor.view.scrollDOM.scrollTop = 0;
   }
+}
+
+async function roteiroDosProjetos(): Promise<void> {
+  registrar(`projetos: livro plano=${capitulos.length === 2 && pastas.length === 0}`);
+  const primeiro = capituloAtual!;
+  editor.irPara(7);
+  const antes = editor.texto();
+  await navegar(() => abrirCapitulo("02-a-casa.md"));
+  await navegar(() => abrirCapitulo(primeiro));
+  const cursor = editor.posicao() === 7;
+  undo(editor.view);
+  const desfez = editor.texto() !== antes;
+  redo(editor.view);
+  registrar(`projetos: abas cursor=${cursor} desfazer=${desfez && editor.texto() === antes}`);
+  await navegar(() => fecharAba("02-a-casa.md"));
+  await navegar(() => fecharAba(primeiro));
+  registrar(`projetos: última aba fechada=${capituloAtual === null && folha.hidden && editor.texto() === ""}`);
+  await navegar(() => abrirCapitulo(primeiro));
+  await navegar(() => mudarModo("projeto"));
+  await navegar(() => abrirCapitulo("Pesquisa/nota.md"));
+  editor.digitarNoFim(" Apoio editado.");
+  await navegar(() => abrirCapitulo("Revisão/nota.md"));
+  await navegar(() => abrirCapitulo("Pesquisa/nota.md"));
+  const arvore = pastas.includes("Vazia") && !!listaDeCapitulos.querySelector('[data-pasta="Pesquisa"]');
+  const homonimos = abas.estados.has("Pesquisa/nota.md") && abas.estados.has("Revisão/nota.md");
+  registrar(`projetos: árvore=${arvore} homônimos=${homonimos}`);
+  const destino = elemento<HTMLSelectElement>("pasta-do-documento");
+  destino.value = "Vazia";
+  destino.dispatchEvent(new Event("change"));
+  botaoNovoCapitulo.click();
+  campoDoCapituloNovo.value = "Nova nota";
+  campoDoCapituloNovo.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  for (let espera = 0; espera < 100 && capituloAtual !== "Vazia/Nova nota.md"; espera++) {
+    await new Promise(resolve => window.setTimeout(resolve, 50));
+  }
+  registrar(`projetos: documento criado=${capituloAtual === "Vazia/Nova nota.md" && editor.texto() === ""}`);
+  await navegar(() => fecharAba("Vazia/Nova nota.md"));
+  await navegar(() => abrirCapitulo("Pesquisa/nota.md"));
+  registrar("projetos: árvore e abas prontas");
+  await new Promise(resolve => window.setTimeout(resolve, 1800));
+  await navegar(() => mudarModo("livro"));
+  const texto = editor.texto();
+  elemento("nova-janela").click();
+  let viuDuas = false;
+  for (let tentativa = 0; tentativa < 150; tentativa++) {
+    const quantidade = await invoke<number>("teste_quantidade_janelas");
+    if (quantidade === 2) viuDuas = true;
+    if (viuDuas && quantidade === 1) break;
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+  }
+  const quantidade = await invoke<number>("teste_quantidade_janelas");
+  registrar(`projetos: duas janelas concluídas independente=${viuDuas && quantidade === 1 && modo === "livro" && capituloAtual === primeiro && editor.texto() === texto}`);
+}
+
+async function roteiroDaJanelaDeApoio(): Promise<void> {
+  if (getCurrentWindow().label === "main") return;
+  const roteiro = await invoke<RoteiroDeTeste | null>("roteiro_de_teste");
+  if (!roteiro?.projetos) return;
+  roteiroJaRodou = true;
+  await mudarModo("projeto");
+  await abrirCapitulo("Pesquisa/nota.md");
+  editor.digitarNoFim(" Pela segunda janela.");
+  await gravador.salvarAgora();
+  registrar("projetos: filho salvou");
+  await new Promise(resolve => window.setTimeout(resolve, 500));
+  await invoke("teste_pedir_para_fechar");
 }
 
 /** Parágrafos como no Word e a conversão dos sinais: mede a linha em branco
@@ -2023,6 +2213,7 @@ async function roteiroDoConforto(): Promise<void> {
 
 /** O que a interface faz sozinha no teste funcional (`RoteiroDeTeste` do Rust). */
 interface RoteiroDeTeste {
+  projetos: boolean;
   digitar: string;
   fechar: boolean;
   exportar: boolean;
@@ -2071,7 +2262,7 @@ function registrarAparencia(): void {
 }
 
 async function escolherPasta(): Promise<void> {
-  if (!(await gravador.salvarAgora())) {
+  if (!(await salvarAntesDeSairDoLivro())) {
     avisoDeGravacao ??= avisarDaGravacao(TEXTO_NAO_SALVO);
     return;
   }
@@ -2084,6 +2275,66 @@ async function escolherPasta(): Promise<void> {
 }
 
 // ---- Modo foco ----
+
+function definirModo(novo: "livro" | "projeto"): void {
+  modo = novo;
+  document.documentElement.dataset.modo = modo;
+  elemento("modo-livro").setAttribute("aria-pressed", String(modo === "livro"));
+  elemento("modo-projeto").setAttribute("aria-pressed", String(modo === "projeto"));
+  botaoExportar.hidden = modo === "projeto";
+  botaoDoEstilo.hidden = modo === "projeto";
+  elemento("novo-livro").textContent = modo === "livro" ? "Novo livro…" : "Novo projeto…";
+  botaoRenomearLivro.textContent = modo === "livro" ? "Renomear este livro…" : "Renomear este projeto…";
+  botaoDosLivros.setAttribute("aria-label", modo === "livro" ? "Livros" : "Projetos");
+  botaoDosLivros.title = modo === "livro" ? "Livros abertos antes" : "Projetos abertos antes";
+  campoDaBusca.placeholder = modo === "livro" ? "buscar no livro inteiro" : "buscar no projeto inteiro";
+  atualizarDestinoDoDocumento();
+}
+
+async function mudarModo(novo: "livro" | "projeto"): Promise<void> {
+  if (novo === modo || abrindoCapitulo || !(await salvarAntesDeSairDoLivro())) return;
+  try {
+    const livro = await invoke<LivroAberto | null>("mudar_modo", { modo: novo });
+    if (livro) await mostrarLivro(livro);
+    else {
+      fecharPainelDoEstilo(); fecharBuscaNoLivro(); fecharMenuDeLivros();
+      gravador.fechar(); abas.limpar(); capituloAtual = null; pastaDoLivro = null;
+      capitulos = []; pastas = []; pastasAbertas.clear(); pastaSelecionada = "";
+      editor.definirTexto(""); cssDoLivro.replaceSync(""); avisos.replaceChildren();
+      avisoDeGravacao = null; avisoSemEstilo = null; avisosDaExportacao = [];
+      definirModo(novo); desenharAbas(); desenharLista(); mostrarContagem(); mostrarSelecao();
+      nomeDoLivro.textContent = novo === "livro" ? "Livros" : "Projetos";
+      nomeDoLivro.title = "";
+      folha.hidden = true; vazio.hidden = false; botaoNovoCapitulo.hidden = true;
+      botaoExportar.disabled = true; botaoDeConverter.disabled = true; botaoDaBusca.hidden = true;
+      textoDoVazio.textContent = novo === "livro" ? "Abra a pasta onde ficam os capítulos do livro." : "Abra a pasta do projeto, com seus documentos e subpastas.";
+    }
+  } catch (motivo) { avisar(comoErro(motivo).mensagem, "erro"); }
+}
+
+async function atualizarLista(): Promise<void> {
+  if (abrindoCapitulo || !(await gravador.salvarAgora())) return;
+  try {
+    const livro = await invoke<LivroAberto | null>("livro_atual");
+    if (!livro) return;
+    capitulos = livro.capitulos; pastas = livro.pastas;
+    atualizarDestinoDoDocumento();
+    desenharLista(); mostrarContagem();
+  } catch (motivo) { avisar(comoErro(motivo).mensagem, "erro"); }
+}
+
+async function novaJanela(): Promise<void> {
+  try { await invoke("nova_janela"); }
+  catch (motivo) { avisar(comoErro(motivo).mensagem, "erro"); }
+}
+elemento("modo-livro").addEventListener("click", () => void navegar(() => mudarModo("livro")));
+elemento("modo-projeto").addEventListener("click", () => void navegar(() => mudarModo("projeto")));
+elemento("nova-janela").addEventListener("click", () => void novaJanela());
+elemento("atualizar-pasta").addEventListener("click", () => void navegar(atualizarLista));
+elemento<HTMLSelectElement>("pasta-do-documento").addEventListener("change", evento => {
+  pastaSelecionada = (evento.currentTarget as HTMLSelectElement).value;
+  atualizarDestinoDoDocumento();
+});
 
 const focoLigado = () => document.documentElement.dataset.foco === "ligado";
 
@@ -2166,6 +2417,12 @@ function definirTipografia(ligada: boolean): void {
 
 function fazerAtalho(atalho: Atalho): void {
   switch (atalho) {
+    case "nova-janela":
+      void novaJanela();
+      break;
+    case "fechar-aba":
+      if (capituloAtual !== null) { const nome = capituloAtual; void navegar(() => fecharAba(nome)); }
+      break;
     case "zoom-aumentar":
       mudarZoom("aumentar");
       break;
@@ -2446,8 +2703,8 @@ window.addEventListener(
   true,
 );
 
-elemento("abrir-pasta").addEventListener("click", () => void escolherPasta());
-elemento("abrir-pasta-do-vazio").addEventListener("click", () => void escolherPasta());
+elemento("abrir-pasta").addEventListener("click", () => void navegar(escolherPasta));
+elemento("abrir-pasta-do-vazio").addEventListener("click", () => void navegar(escolherPasta));
 botaoSalvar.addEventListener("click", () => void gravador.salvarAgora());
 botaoExportar.addEventListener("click", () => void exportar());
 // Sair da janela salva: o autor troca de programa sem pensar nisso.
@@ -2459,15 +2716,17 @@ window.addEventListener("blur", () => {
 // Fechar a janela: o Rust segura o fechamento e avisa aqui. Salva-se o que
 // falta e só então a janela fecha. Se não deu para salvar, ela fica aberta
 // com o aviso; pedir para fechar de novo fecha assim mesmo (o Rust deixa).
-void listen("pedido-de-fechar", async () => {
+void getCurrentWindow().listen("pedido-de-fechar", async () => {
   guardarOnde();
-  if (await gravador.salvarAgora()) {
+  if (await salvarAntesDeSairDoLivro()) {
     await invoke("fechar_janela");
     return;
   }
   avisar("Há texto não salvo neste capítulo. Feche de novo para sair sem salvar.", "erro");
 });
 
-invoke<LivroAberto | null>("livro_atual")
+invoke<"livro" | "projeto">("modo_atual")
+  .then(modo => { definirModo(modo); return invoke<LivroAberto | null>("livro_atual"); })
   .then((livro) => (livro ? mostrarLivro(livro) : undefined))
+  .then(roteiroDaJanelaDeApoio)
   .catch((motivo: unknown) => avisar(comoErro(motivo).mensagem, "erro"));

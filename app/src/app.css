@@ -188,6 +188,21 @@ button:focus-visible { outline: 2px solid var(--destaque); outline-offset: 1px; 
 
 /* ---- Coluna principal: barra, avisos, mesa e barra de status ---- */
 
+#modos { display: flex; gap: 4px; margin-bottom: 6px; }
+#modos button { font: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; padding: 4px 8px; border: 1px solid var(--borda); border-radius: 4px; background: transparent; color: var(--tinta-fraca); cursor: pointer; }
+#pasta-do-documento { max-width: 100%; font: inherit; color: var(--tinta); background: var(--papel); border: 1px solid var(--borda); border-radius: 4px; padding: 5px; }
+#modos button[aria-pressed="true"] { background: var(--destaque-fundo); color: var(--destaque); }
+#abas { display: flex; flex-shrink: 0; gap: 4px; padding: 6px 12px 0; overflow-x: auto; border-bottom: 1px solid var(--borda); }
+#abas[hidden] { display: none; }
+.aba { display: flex; flex: 0 0 auto; max-width: 240px; border: 1px solid var(--borda); border-bottom: 0; border-radius: 8px 8px 0 0; }
+.aba[aria-selected="true"] { background: var(--papel); border-top-color: var(--destaque); }
+.aba button { border: 0; background: transparent; }
+.aba .abrir-aba { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 7px 10px; }
+.aba .fechar-aba { padding: 5px 9px; }
+#capitulos button.pasta { display: block; text-align: left; color: var(--tinta-fraca); }
+:root[data-modo="projeto"] #capitulos .palavras,
+:root[data-modo="projeto"] #capitulos .arquivo { display: none; }
+:root[data-modo="projeto"] #capitulos button { display: block; }
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #barra {
   display: flex; align-items: center; gap: 16px; padding: 8px 12px 8px 20px;
@@ -403,6 +418,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 :root[data-foco="ligado"] #lateral,
 :root[data-foco="ligado"] #painel-do-estilo,
 :root[data-foco="ligado"] #barra,
+:root[data-foco="ligado"] #abas,
 :root[data-foco="ligado"] #status { display: none; }
 :root[data-foco="ligado"] body { background: var(--papel); }
 :root[data-foco="ligado"] #folha .cm-content { margin-block: 0; min-height: 100%; box-shadow: none; }

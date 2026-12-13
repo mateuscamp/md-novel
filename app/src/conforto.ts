@@ -75,6 +75,8 @@ export function acaoDaPinca(
 }
 
 export type Atalho =
+  | "nova-janela"
+  | "fechar-aba"
   | "zoom-aumentar"
   | "zoom-diminuir"
   | "zoom-restaurar"
@@ -95,6 +97,8 @@ const TECLA_DA_BUSCA_NO_LIVRO = "f";
 export function atalhoDaTecla(tecla: string, ctrl: boolean, compondo = false, shift = false): Atalho | null {
   if (compondo) return null;
   if (ctrl) {
+    if (shift && tecla.toLowerCase() === "n") return "nova-janela";
+    if (!shift && tecla.toLowerCase() === "w") return "fechar-aba";
     // Ctrl+F sozinho é do editor: a busca dentro do capítulo.
     if (shift && tecla.toLowerCase() === TECLA_DA_BUSCA_NO_LIVRO) return "buscar-no-livro";
     if (tecla === "=" || tecla === "+") return "zoom-aumentar";

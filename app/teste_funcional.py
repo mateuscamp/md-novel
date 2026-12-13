@@ -4,8 +4,8 @@ chegou ao disco e o que o navegador aplicou.
 
 Uso: python3 -I teste_funcional.py [--na-tela] [--passada=N] <binário md-novel-app> [png da janela]
 
-`--passada=N` roda só a passada N (de 1 a 17), para conferir uma mudança sem
-esperar as outras; dizer que a interface funciona pede as dezessete.
+`--passada=N` roda só a passada N (de 1 a 18), para conferir uma mudança sem
+esperar as outras; dizer que a interface funciona pede as dezoito.
 
 Por padrão o app abre num display virtual invisível (`xvfb-run`), para não
 pôr janela na tela de quem está trabalhando. `--na-tela` abre na sessão
@@ -14,7 +14,7 @@ passadas 4, 5, 12, 15 e 16 gravam ao lado dele `<nome>-escuro.png`,
 `<nome>-foco.png`, `<nome>-corretor.png`, `<nome>-livros.png` (o menu dos
 livros aberto) e `<nome>-busca.png` (os achados da busca no livro).
 
-Dezessete passadas:
+Dezoito passadas:
 1. salvamento automático: digita e espera o app salvar sozinho; confere
    também a lateral, a contagem de palavras ao vivo, o tema claro e o realce
    do Markdown;
@@ -66,6 +66,8 @@ Dezessete passadas:
     rola para onde o ponteiro vai até o clique seguinte, que não mexe no
     cursor; segurado e arrastado, rola até soltar. Só no display virtual, e
     precisa do `xdotool`.
+18. Livro/Projeto: árvore de subpastas, abas com cursor e desfazer, arquivos
+    homônimos, histórico separado e janela de apoio que salva e fecha sozinha.
 
 O app roda com a pasta de dados dele num temporário: o teste não lê nem
 muda a escolha de tema de quem usa o programa nesta máquina. Por isso as
@@ -228,6 +230,7 @@ class App:
         onde_criar_livro: pathlib.Path | None = None,
         busca: bool = False,
         rolagem: bool = False,
+        projetos: bool = False,
     ):
         # A pasta de dados do app (onde o WebKit guarda a escolha de tema e o
         # cache) vai para um temporário: a de quem usa o programa não é tocada.
@@ -273,6 +276,8 @@ class App:
             ambiente["MD_NOVEL_TESTE_BUSCA"] = "1"
         if rolagem:
             ambiente["MD_NOVEL_TESTE_ROLAGEM"] = "1"
+        if projetos:
+            ambiente["MD_NOVEL_TESTE_PROJETOS"] = "1"
         ambiente.pop("MD_NOVEL_TESTE_ONDE_CRIAR_LIVRO", None)
         if onde_criar_livro is not None:
             ambiente["MD_NOVEL_TESTE_ONDE_CRIAR_LIVRO"] = str(onde_criar_livro)
@@ -1256,6 +1261,55 @@ def passada_da_rolagem(binario: str, falhas: list[str]) -> None:
         conferir_disco(pasta, original, falhas, "passada 17")
 
 
+def passada_dos_projetos(binario: str, captura: str | None, falhas: list[str]) -> None:
+    print("passada 18: Livro/Projeto, abas e duas janelas")
+    with tempfile.TemporaryDirectory(prefix="md-novel-projetos-") as temporaria:
+        base = pathlib.Path(temporaria)
+        livro = base / "livro"
+        livro.mkdir()
+        original = montar_livro(livro)
+        (livro / "Ignorada").mkdir()
+        (livro / "Ignorada" / "nota.md").write_text("Não é capítulo.", encoding="utf-8")
+        apoio = base / "apoio"
+        (apoio / "Pesquisa").mkdir(parents=True)
+        (apoio / "Revisão").mkdir()
+        (apoio / "Vazia").mkdir()
+        nota = b"\xef\xbb\xbf# Pesquisa\r\n\r\nMaterial de apoio.\r\n"
+        (apoio / "Pesquisa" / "nota.md").write_bytes(nota)
+        (apoio / "Revisão" / "nota.md").write_text("# Revisão\n\nOutra nota.\n", encoding="utf-8")
+        dados = base / "perfil"
+        registro = dados / "dados" / "io.github.mateuscamp.md-novel"
+        (registro / "projetos").mkdir(parents=True)
+        (registro / "projetos" / "livros.txt").write_text(str(apoio), encoding="utf-8")
+        app = App(binario, livro, dados=dados, projetos=True)
+        try:
+            if app.esperar_linha("projetos: árvore e abas prontas") is None:
+                falhas.append("passada 18: árvore e abas não completaram o roteiro")
+                return
+            capturar_se_pedido(app, captura, "-projeto")
+            if app.esperar_linha("projetos: duas janelas concluídas") is None:
+                falhas.append("passada 18: duas janelas não completaram o roteiro")
+                return
+        finally:
+            app.encerrar()
+        for marcador in ["projetos: livro plano=true", "projetos: última aba fechada=true", "projetos: abas cursor=true desfazer=true", "projetos: árvore=true homônimos=true", "projetos: documento criado=true", "projetos: filho salvou", "projetos: duas janelas concluídas independente=true"]:
+            if not any(marcador in linha for linha in app.linhas):
+                falhas.append(f"passada 18: faltou {marcador!r}")
+        if (livro / "01-abertura.md").read_bytes() != original + FRASE.encode():
+            falhas.append("passada 18: texto do livro foi perdido na troca de modo/janela")
+        if (apoio / "Pesquisa" / "nota.md").read_bytes() != nota + b" Apoio editado. Pela segunda janela.":
+            falhas.append("passada 18: edição do apoio ou formato BOM/CRLF não foi preservado")
+        if (registro / "livros.txt").read_text().splitlines() != [str(livro)]:
+            falhas.append("passada 18: lista de livros misturou projetos")
+        if (registro / "projetos" / "livros.txt").read_text().splitlines() != [str(apoio)]:
+            falhas.append("passada 18: lista de projetos misturou livros")
+        if (apoio / "estilo.yaml").exists():
+            falhas.append("passada 18: o projeto ganhou estilo sem pedido")
+        criado = apoio / "Vazia" / "Nova nota.md"
+        if not criado.is_file() or criado.read_bytes() != b"":
+            falhas.append("passada 18: Novo documento não criou um Markdown vazio na pasta selecionada")
+
+
 def reexecutar_fora_da_tela(argumentos: list[str]) -> int:
     """Roda este mesmo teste dentro de um display virtual. O WebKitGTK usa o
     X11 dele, com desenho por software, e nada aparece na tela."""
@@ -1285,11 +1339,11 @@ def principal() -> int:
     argumentos = [argumento for argumento in sys.argv[1:] if not argumento.startswith("--")]
     so_a_passada = None
     for opcao in opcoes:
-        escolhida = re.fullmatch(r"--passada=([1-9]|1[0-7])", opcao)
+        escolhida = re.fullmatch(r"--passada=([1-9]|1[0-8])", opcao)
         if escolhida is not None:
             so_a_passada = int(escolhida[1])
         elif opcao != "--na-tela":
-            print(f"opção desconhecida: {opcao!r}; as opções são --na-tela e --passada=N, com N de 1 a 17")
+            print(f"opção desconhecida: {opcao!r}; as opções são --na-tela e --passada=N, com N de 1 a 18")
             return 2
     na_tela = "--na-tela" in sys.argv[1:]
     if not argumentos:
@@ -1321,6 +1375,7 @@ def principal() -> int:
         lambda: passada_dos_livros(binario, captura, falhas),
         lambda: passada_da_busca(binario, captura, falhas),
         lambda: passada_da_rolagem(binario, falhas),
+        lambda: passada_dos_projetos(binario, captura, falhas),
     ]
     for numero, passada in enumerate(passadas, start=1):
         if so_a_passada is None or so_a_passada == numero:

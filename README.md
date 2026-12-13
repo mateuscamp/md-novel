@@ -47,6 +47,18 @@ O comando `md-novel` fica em `~/.cargo/bin`.
 
 ## O programa de desktop
 
+Na lateral, escolha **Livro** para tratar os Markdown da raiz como capítulos,
+ignorando subpastas, ou **Projeto** para navegar por documentos e pastas internas.
+Cada modo tem sua própria lista de pastas abertas. No projeto, pastas ocultas e
+links ficam de fora; **Atualizar lista** relê os arquivos criados por fora.
+
+Os documentos abrem em **abas** nos dois modos. Alternar conserva o cursor e o
+desfazer, e salva antes de sair. O × ou **Ctrl+W** fecha a aba. **Nova janela**
+(**Ctrl+Shift+N**) abre uma janela independente para deixar o apoio em outro
+monitor; no Mac, use Cmd no lugar de Ctrl. No projeto, o seletor acima de
+**Novo documento…** escolhe a pasta onde criar o Markdown. Exportação e painel
+de estilo continuam disponíveis no modo Livro.
+
 Além do Rust e do Pandoc, precisa do Node 22, do `cargo tauri`
 (`cargo install tauri-cli --version "^2" --locked`) e, no Linux, do WebKitGTK
 (`sudo pacman -S webkit2gtk-4.1` no Arch).

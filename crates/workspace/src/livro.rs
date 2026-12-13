@@ -95,6 +95,7 @@ const TAMANHO_MAXIMO_DO_ESTILO: u64 = 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct Livro {
     pasta: PathBuf,
+    projeto: bool,
 }
 
 /// Como o arquivo do capítulo estava no disco, para devolvê-lo igual.
@@ -111,6 +112,7 @@ struct Formato {
 #[derive(Debug, Clone)]
 pub struct Capitulo {
     caminho: PathBuf,
+    raiz_projeto: Option<PathBuf>,
     bytes_lidos: Vec<u8>,
     formato: Formato,
     texto: String,
@@ -175,6 +177,37 @@ impl Formato {
 }
 
 impl Livro {
+    pub fn criar_documento(&self, pasta: &str, nome: &str) -> Result<String, ErroWorkspace> {
+        if pasta.is_empty() {
+            return self.criar_capitulo(nome);
+        }
+        if !self.pastas()?.iter().any(|conhecida| conhecida == pasta) {
+            return Err(ErroWorkspace::CapituloDesconhecido {
+                nome: pasta.to_owned(),
+            });
+        }
+        crate::projeto::conferir(&self.pasta, pasta)?;
+        let nome = Livro::abrir(&self.pasta.join(pasta))?.criar_capitulo(nome)?;
+        Ok(format!("{pasta}/{nome}"))
+    }
+    pub fn abrir_projeto(pasta: &Path) -> Result<Livro, ErroWorkspace> {
+        let mut livro = Self::abrir(&pasta.canonicalize()?)?;
+        livro.projeto = true;
+        Ok(livro)
+    }
+
+    pub fn pastas(&self) -> Result<Vec<String>, ErroWorkspace> {
+        if self.projeto {
+            Ok(crate::projeto::enumerar(&self.pasta)?.pastas)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    pub fn e_projeto(&self) -> bool {
+        self.projeto
+    }
+
     /// Abre uma pasta como livro. Não cria nem altera nada nela.
     pub fn abrir(pasta: &Path) -> Result<Livro, ErroWorkspace> {
         if !pasta.is_dir() {
@@ -184,6 +217,7 @@ impl Livro {
         }
         Ok(Livro {
             pasta: pasta.to_owned(),
+            projeto: false,
         })
     }
 
@@ -274,6 +308,14 @@ impl Livro {
             });
         }
         let novo = nome_de_capitulo(novo)?;
+        let novo = if self.projeto {
+            crate::projeto::conferir(&self.pasta, atual)?;
+            atual
+                .rsplit_once('/')
+                .map_or_else(|| novo.clone(), |(pasta, _)| format!("{pasta}/{novo}"))
+        } else {
+            novo
+        };
         if novo != atual {
             renomear_sem_sobrescrever(&self.pasta.join(atual), &self.pasta.join(&novo))?;
         }
@@ -299,7 +341,11 @@ impl Livro {
         if destino != self.pasta {
             renomear_sem_sobrescrever(&self.pasta, &destino)?;
         }
-        Livro::abrir(&destino)
+        if self.projeto {
+            Livro::abrir_projeto(&destino)
+        } else {
+            Livro::abrir(&destino)
+        }
     }
 
     /// O texto do `estilo.yaml`, ou `None` se o livro ainda não tem um.
@@ -326,6 +372,9 @@ impl Livro {
     /// Os capítulos: arquivos `.md` comuns da pasta, sem os ocultos, em
     /// ordem de nome. É a ordem do livro enquanto não houver `livro.yaml`.
     pub fn capitulos(&self) -> Result<Vec<String>, ErroWorkspace> {
+        if self.projeto {
+            return Ok(crate::projeto::enumerar(&self.pasta)?.documentos);
+        }
         let mut nomes = Vec::new();
         for entrada in fs::read_dir(&self.pasta)? {
             let entrada = entrada?;
@@ -384,6 +433,9 @@ impl Livro {
 
     /// Lê um arquivo que já se sabe estar na lista de capítulos.
     pub(crate) fn ler_da_lista(&self, nome: &str) -> Result<Capitulo, ErroWorkspace> {
+        if self.projeto {
+            crate::projeto::conferir(&self.pasta, nome)?;
+        }
         let caminho = self.pasta.join(nome);
         let mut bytes = Vec::new();
         File::open(&caminho)?
@@ -401,6 +453,7 @@ impl Livro {
         let texto = corpo.replace("\r\n", "\n");
         Ok(Capitulo {
             caminho,
+            raiz_projeto: self.projeto.then(|| self.pasta.clone()),
             bytes_lidos: bytes,
             formato,
             texto,
@@ -420,6 +473,13 @@ impl Capitulo {
     /// Recusa se o arquivo mudou no disco desde a leitura, e não escreve
     /// nada se o texto é o mesmo que foi lido.
     pub fn salvar(&mut self, texto: &str) -> Result<Gravacao, ErroWorkspace> {
+        if let Some(raiz) = &self.raiz_projeto {
+            let relativo = self
+                .caminho
+                .strip_prefix(raiz)
+                .map_err(std::io::Error::other)?;
+            crate::projeto::conferir(raiz, &relativo.to_string_lossy())?;
+        }
         let mudou_por_fora = || ErroWorkspace::MudouPorFora {
             caminho: self.caminho.clone(),
         };

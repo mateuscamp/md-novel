@@ -4,7 +4,7 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { defineLanguageFacet, Language, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { findNext, openSearchPanel, SearchQuery, search, searchKeymap, setSearchQuery } from "@codemirror/search";
-import { EditorState, type Extension, type RangeSet, RangeSetBuilder, RangeValue, StateField } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, type RangeSet, RangeSetBuilder, RangeValue, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap } from "@codemirror/view";
 import { tagHighlighter, tags } from "@lezer/highlight";
 import { parser, Strikethrough } from "@lezer/markdown";
@@ -14,6 +14,7 @@ import { enterCriaParagrafo } from "./paragrafo.ts";
 import { converter, substituicao } from "./tipografia.ts";
 
 export interface Editor {
+  disponivel(sim: boolean): void;
   /** Troca o texto inteiro (outro capítulo): o desfazer começa do zero. */
   definirTexto(texto: string): void;
   texto(): string;
@@ -207,7 +208,9 @@ export function criarEditor(
       view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
     });
   };
+  const disponibilidade = new Compartment();
   const extensoes: Extension = [
+    disponibilidade.of(EditorView.editable.of(true)),
     EditorView.lineWrapping,
     // O cursor e a seleção desenhados pelo editor, não os do navegador. O
     // cursor do navegador ocupa a linha inteira, e com entrelinha de 1,5 fica
@@ -283,6 +286,7 @@ export function criarEditor(
   const view = new EditorView({ parent: pai, state: EditorState.create({ doc: "", extensions: extensoes }) });
   return {
     view,
+    disponivel: (sim) => view.dispatch({ effects: disponibilidade.reconfigure([EditorView.editable.of(sim), EditorState.readOnly.of(!sim)]) }),
     definirTexto: (texto) => {
       view.setState(EditorState.create({ doc: texto, extensions: extensoes }));
       rolarParaOTopo(view.scrollDOM);

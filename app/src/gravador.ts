@@ -48,6 +48,15 @@ export class Gravador {
     this.dependencias.aoMudarEstado({ tipo: "limpo" });
   }
 
+  /** Depois de salvar e fechar a última aba, não resta documento para gravar. */
+  fechar(): void {
+    this.cancelarAgendamento();
+    this.capitulo = null;
+    this.haMudancas = false;
+    this.conflito = null;
+    this.dependencias.aoMudarEstado({ tipo: "limpo" });
+  }
+
   /** O texto do editor mudou. */
   mudou(): void {
     this.haMudancas = true;

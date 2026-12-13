@@ -14,6 +14,14 @@ use crate::exportacao::PlanoDeExportacao;
 /// nela, sem tradução (ADR 0002 e 0003).
 const SELETOR_DA_LINHA: &str = ".cm-content .cm-line";
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Modo {
+    #[default]
+    Livro,
+    Projeto,
+}
+
 /// Um capítulo na lateral do app.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CapituloNaLista {
@@ -26,6 +34,8 @@ pub struct CapituloNaLista {
 /// O livro como a interface precisa: nomes, CSS pronto e avisos para o autor.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LivroAberto {
+    pub modo: Modo,
+    pub pastas: Vec<String>,
     pub pasta: String,
     pub nome: String,
     pub capitulos: Vec<CapituloNaLista>,
@@ -113,6 +123,7 @@ const MODELO_DE_ESTILO: &str = include_str!("../../../exemplos/estilo.yaml");
 
 #[derive(Debug, Default)]
 pub struct Sessao {
+    modo: Modo,
     livro: Option<Livro>,
     capitulos: HashMap<String, Capitulo>,
     /// O texto do `estilo.yaml` como o painel de estilo o leu ou gravou por
@@ -122,12 +133,25 @@ pub struct Sessao {
 }
 
 impl Sessao {
+    pub fn modo(&self) -> Modo {
+        self.modo
+    }
+
+    pub fn selecionar_modo(&mut self, modo: Modo) {
+        self.modo = modo;
+        self.livro = None;
+        self.capitulos.clear();
+        self.estilo_lido = None;
+    }
     /// Troca o livro aberto. Os capítulos lidos do livro anterior são esquecidos.
     pub fn abrir_pasta(&mut self, pasta: &Path) -> Result<LivroAberto, ErroDeComando> {
         // O caminho real: `md-novel-app .` mostra o nome da pasta, não ".".
         // Se não der para resolver, `Livro::abrir` explica o motivo.
         let real = pasta.canonicalize().unwrap_or_else(|_| pasta.to_owned());
-        let livro = Livro::abrir(&real)?;
+        let livro = match self.modo {
+            Modo::Livro => Livro::abrir(&real)?,
+            Modo::Projeto => Livro::abrir_projeto(&real)?,
+        };
         let aberto = montar(&livro)?;
         self.livro = Some(livro);
         self.capitulos.clear();
@@ -143,6 +167,7 @@ impl Sessao {
     /// Cria o `estilo.yaml` do livro aberto a partir do modelo e devolve o
     /// livro relido, já com o CSS. Se o arquivo já existe, é erro e nada muda.
     pub fn criar_estilo(&self) -> Result<LivroAberto, ErroDeComando> {
+        self.exigir_livro()?;
         let Some(livro) = &self.livro else {
             return Err(erro("abra a pasta do livro antes de criar o estilo"));
         };
@@ -155,6 +180,7 @@ impl Sessao {
     /// sessão guarda o texto lido, para a gravação saber se o arquivo mudou
     /// por fora.
     pub fn estilo_para_editar(&mut self) -> Result<EstiloNoPainel, ErroDeComando> {
+        self.exigir_livro()?;
         let Some(livro) = &self.livro else {
             return Err(erro("abra a pasta do livro antes de mexer no estilo"));
         };
@@ -189,6 +215,7 @@ impl Sessao {
     /// Valor que o Word não guarda é recusado, e o arquivo que mudou por fora
     /// desde que o painel abriu não é trocado.
     pub fn salvar_estilo(&mut self, painel: EstiloNoPainel) -> Result<LivroAberto, ErroDeComando> {
+        self.exigir_livro()?;
         let (Some(livro), Some(lido)) = (&self.livro, &self.estilo_lido) else {
             return Err(erro("abra o painel de estilo antes de mudar o estilo"));
         };
@@ -211,10 +238,18 @@ impl Sessao {
     /// Cria um capítulo vazio no livro aberto. O nome vem do autor e é
     /// conferido no `workspace`; a página não manda caminho.
     pub fn criar_capitulo(&self, nome: &str) -> Result<CapituloCriado, ErroDeComando> {
+        self.criar_documento("", nome)
+    }
+
+    pub fn criar_documento(
+        &self,
+        pasta: &str,
+        nome: &str,
+    ) -> Result<CapituloCriado, ErroDeComando> {
         let Some(livro) = &self.livro else {
             return Err(erro("abra a pasta do livro antes de criar um capítulo"));
         };
-        let nome = livro.criar_capitulo(nome)?;
+        let nome = livro.criar_documento(pasta, nome)?;
         Ok(CapituloCriado {
             nome,
             livro: montar(livro)?,
@@ -350,6 +385,7 @@ impl Sessao {
 
     /// O que exportar agora: os capítulos em ordem e o estilo, relidos da pasta.
     pub fn plano_de_exportacao(&self) -> Result<PlanoDeExportacao, ErroDeComando> {
+        self.exigir_livro()?;
         let Some(livro) = &self.livro else {
             return Err(erro("abra a pasta do livro antes de exportar"));
         };
@@ -376,6 +412,19 @@ impl Sessao {
         };
         Ok(capitulo.salvar(texto)?)
     }
+
+    fn exigir_livro(&self) -> Result<(), ErroDeComando> {
+        match self.modo {
+            Modo::Livro => Ok(()),
+            Modo::Projeto => Err(erro(
+                "o modo recebido é Projeto; esta operação precisa de um Livro",
+            )),
+        }
+    }
+
+    pub fn fechar_capitulo(&mut self, nome: &str) {
+        self.capitulos.remove(nome);
+    }
 }
 
 /// Junta o que a interface precisa. Estilo ausente ou inválido vira aviso:
@@ -401,6 +450,21 @@ fn montar(livro: &Livro) -> Result<LivroAberto, ErroDeComando> {
         })
         .collect();
     let mut avisos = Vec::new();
+    if livro.e_projeto() {
+        let estilo =
+            Estilo::de_yaml(MODELO_DE_ESTILO).map_err(|motivo| erro(&motivo.to_string()))?;
+        return Ok(LivroAberto {
+            modo: Modo::Projeto,
+            pastas: livro.pastas()?,
+            pasta: livro.pasta().display().to_string(),
+            nome: nome_da(livro.pasta()),
+            capitulos,
+            css: Some(css_do(&estilo)),
+            fontes: fontes_do(&estilo),
+            avisos,
+            aviso_sem_estilo: None,
+        });
+    }
     if capitulos.is_empty() {
         avisos.push(
             "Esta pasta não tem nenhum capítulo: os capítulos são os arquivos .md dela.".to_owned(),
@@ -427,6 +491,8 @@ fn montar(livro: &Livro) -> Result<LivroAberto, ErroDeComando> {
     };
     let pasta = livro.pasta();
     Ok(LivroAberto {
+        modo: Modo::Livro,
+        pastas: Vec::new(),
         pasta: pasta.display().to_string(),
         nome: nome_da(pasta),
         capitulos,
@@ -510,6 +576,33 @@ impl From<ErroWorkspace> for ErroDeComando {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn projeto_tem_arvore_sem_exportacao_nem_gravacao_de_estilo() {
+        let pasta = pasta_com(&[("01.md", "livro")]);
+        fs::create_dir(pasta.path().join("Apoio")).expect("pasta");
+        fs::write(pasta.path().join("Apoio/nota.md"), "apoio").expect("nota");
+        let mut sessao = Sessao::default();
+        sessao.selecionar_modo(Modo::Projeto);
+        let projeto = sessao.abrir_pasta(pasta.path()).expect("abrir");
+        assert_eq!(projeto.modo, Modo::Projeto);
+        assert_eq!(projeto.pastas, ["Apoio"]);
+        assert_eq!(nomes(&projeto), ["01.md", "Apoio/nota.md"]);
+        assert!(projeto.aviso_sem_estilo.is_none());
+        assert!(sessao.plano_de_exportacao().is_err());
+        assert!(sessao.criar_estilo().is_err());
+        assert!(sessao.estilo_para_editar().is_err());
+        sessao.abrir_capitulo("Apoio/nota.md").expect("ler");
+        sessao
+            .salvar_capitulo("Apoio/nota.md", "apoio editado")
+            .expect("salvar");
+        sessao.selecionar_modo(Modo::Livro);
+        assert!(sessao.salvar_capitulo("Apoio/nota.md", "velho").is_err());
+        assert_eq!(
+            nomes(&sessao.abrir_pasta(pasta.path()).expect("livro")),
+            ["01.md"]
+        );
+        assert!(!pasta.path().join("estilo.yaml").exists());
+    }
     use std::fs;
 
     use super::*;

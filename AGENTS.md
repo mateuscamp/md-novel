@@ -18,7 +18,7 @@ comando. ADRs em `docs/adr/`.
   sozinho abre uma janela em branco: em depuração ele espera o `vite` no ar.
 - Teste funcional do app (fora do CI):
   `python3 -I -B app/teste_funcional.py target/debug/md-novel-app [captura.png]`.
-  São dezessete passadas: salvar sozinho (com a lateral, a contagem e o realce),
+  São dezoito passadas: salvar sozinho (com a lateral, a contagem e o realce),
   fechar a janela, exportar, tema escuro, modo foco, a escolha de tema
   guardada, criar o estilo.yaml pelo botão, o conforto (zoom, lateral,
   máquina de escrever), a escrita (aspas, travessão, busca), a sessão
@@ -26,7 +26,8 @@ comando. ADRs em `docs/adr/`.
   ortográfico, que precisa do `hunspell-pt-br` instalado, o painel de
   estilo, os parágrafos como no Word, os vários livros (trocar, renomear,
   criar), a busca no livro inteiro e a rolagem pelo botão do meio, que
-  aperta o botão de verdade pelo `xdotool`. `--passada=N` roda uma só. Ele abre o app num
+  aperta o botão de verdade pelo `xdotool`, e Livro/Projeto com árvore, abas
+  e duas janelas independentes. `--passada=N` roda uma só. Ele abre o app num
   display virtual invisível (`xvfb-run`), com a pasta de dados do app num
   temporário. Com o png ele grava também `-escuro` e `-foco`: é assim que se
   olha o visual. Rode antes de dizer que uma mudança na interface funciona.
@@ -55,6 +56,22 @@ comando. ADRs em `docs/adr/`.
 | `app/src` | a interface (TypeScript, CodeMirror 6) | Recebe o CSS pronto do Rust e não define tipografia do texto. O que o `estilo.yaml` ainda não cobre (títulos, marcadores `:::`) fica em `app.css`, com comentário dizendo isso. Regra testável vai em função pura com teste (`*.test.ts`). O tema e a moldura (`app.css`) não mudam a tipografia do texto. Dependência nova entra na lista de `fronteira.test.ts`, com o motivo no ADR 0003. |
 
 ## Regras
+
+- Livro é plano; Projeto enumera Markdown e pastas em `workspace::projeto`
+  (ADR 0004). Projeto ignora ocultos e links; reconfere os componentes antes
+  de ler/salvar. Caminho relativo da página precisa vir da enumeração.
+  Documento novo pode nascer na raiz ou em pasta enumerada, por
+  `Livro::criar_documento`; renomear mantém a pasta. Projeto não exporta nem
+  grava estilo. O histórico dele fica em `projetos/livros.txt` nos dados do app.
+- `janelas::Janelas` guarda uma `Sessao` por rótulo fornecido pelo Tauri.
+  Gravações entre janelas são serializadas. Evento de fechamento usa `emit_to`
+  para a janela exata. `Nova janela` cria `janela-*` com as mesmas capacidades
+  da principal. Nunca use a sessão de outra janela nem um rótulo vindo da página.
+- Abas (`abas.ts`) pertencem à pasta e janela atuais; guardam EditorState,
+  preservando desfazer e seleção. Trocar/fechar salva antes; conflito impede
+  sair. Navegação da interface passa por `Navegacao`, bloqueando edição e
+  transições concorrentes. Ao voltar, relê o disco e só restaura o estado se
+  o texto ainda coincide. Trocar de pasta/modo encerra as abas anteriores.
 
 - O projeto tem dois nomes. `md-novel`, sem espaço e sem maiúscula, é o de
   pasta, comando, binário, identificador, classe de CSS e chave. "md Novel"
